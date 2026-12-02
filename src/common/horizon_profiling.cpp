@@ -25,6 +25,9 @@ std::size_t g_thread_count = 0;
 std::atomic<std::uint32_t> g_perf_fps_bits{0};
 std::atomic<std::uint32_t> g_perf_speed_bits{0};
 
+std::array<std::atomic<const Counter*>, kMaxCounters> g_counters{};
+std::atomic<std::size_t> g_counter_count{0};
+
 bool IsAlive(Handle handle) {
     u64 id;
     return R_SUCCEEDED(svcGetThreadId(&id, handle));
@@ -95,6 +98,25 @@ std::atomic<std::uint32_t>* PerfFpsBits() {
 
 std::atomic<std::uint32_t>* PerfSpeedBits() {
     return &g_perf_speed_bits;
+}
+
+Counter::Counter(const char* name_) : name{name_} {
+    const std::size_t index = g_counter_count.fetch_add(1, std::memory_order_relaxed);
+    if (index < g_counters.size()) {
+        g_counters[index].store(this, std::memory_order_release);
+    }
+}
+
+std::size_t SnapshotCounters(const Counter** out, std::size_t capacity) {
+    const std::size_t count =
+        std::min({g_counter_count.load(std::memory_order_relaxed), g_counters.size(), capacity});
+    std::size_t written = 0;
+    for (std::size_t i = 0; i < count; ++i) {
+        if (const Counter* counter = g_counters[i].load(std::memory_order_acquire)) {
+            out[written++] = counter;
+        }
+    }
+    return written;
 }
 
 } // namespace Common::HorizonProfiling

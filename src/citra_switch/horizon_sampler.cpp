@@ -66,7 +66,7 @@ constexpr std::size_t MAX_FRAMES = FRAME_POINTERS ? 12 : 1;
 constexpr std::size_t MAX_SAMPLES = 384 * 1024;
 constexpr std::size_t MIN_SAMPLES = 4 * 1024;
 
-constexpr std::size_t MAX_LISTED_STACKS = 300;
+constexpr std::size_t MAX_LISTED_STACKS = 5000;
 constexpr std::size_t MAX_LISTED_UNKNOWN = 12;
 
 constexpr u64 NO_TICKS = std::numeric_limits<u64>::max();
@@ -133,6 +133,12 @@ struct Capture {
     std::string started_at;
     std::string description;
     std::string report_path;
+
+    std::array<const Common::HorizonProfiling::Counter*, Common::HorizonProfiling::kMaxCounters>
+        counters{};
+    std::size_t counter_count = 0;
+    std::array<u64, Common::HorizonProfiling::kMaxCounters> counter_start{};
+    std::array<u64, Common::HorizonProfiling::kMaxCounters> counter_end{};
 };
 
 std::atomic<bool> s_running{false};
@@ -482,6 +488,13 @@ void AppendSummary(std::string& out, const std::vector<std::size_t>& order,
                               100.0 * TicksToSeconds(s_capture.sampler_ticks) / wall);
                 out += line;
             }
+            for (std::size_t i = 0; i < s_capture.counter_count; ++i) {
+                const u64 delta = s_capture.counter_end[i] - s_capture.counter_start[i];
+                std::snprintf(line, sizeof(line), "counter %-28s %12llu  %10.1f/s\n",
+                              s_capture.counters[i]->name, static_cast<unsigned long long>(delta),
+                              static_cast<double>(delta) / wall);
+                out += line;
+            }
         }
     }
 
@@ -753,6 +766,12 @@ void ScanJitRegions() {
     }
 }
 
+void ReadCounters(std::array<u64, Common::HorizonProfiling::kMaxCounters>& values) {
+    for (std::size_t i = 0; i < s_capture.counter_count; ++i) {
+        values[i] = s_capture.counters[i]->value.load(std::memory_order_relaxed);
+    }
+}
+
 void SamplerThread() {
     s_capture.sampler_handle = threadGetCurHandle();
     Common::Horizon::PinCurrentThread(Common::Horizon::CoreFrontend);
@@ -766,6 +785,9 @@ void SamplerThread() {
 
     RefreshThreads();
     RecordBucket();
+    s_capture.counter_count = Common::HorizonProfiling::SnapshotCounters(
+        s_capture.counters.data(), s_capture.counters.size());
+    ReadCounters(s_capture.counter_start);
 
     while (s_running.load(std::memory_order_relaxed)) {
         const u64 now = armGetSystemTick();
@@ -796,6 +818,7 @@ void SamplerThread() {
     }
 
     RecordBucket();
+    ReadCounters(s_capture.counter_end);
 
     const u64 own_end = ReadThreadTicks(s_capture.sampler_handle);
     if (own_start != NO_TICKS && own_end != NO_TICKS) {

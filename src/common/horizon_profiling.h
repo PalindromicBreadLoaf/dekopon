@@ -36,4 +36,21 @@ void PublishPerf(const PerfSample& sample);
 std::atomic<std::uint32_t>* PerfFpsBits();
 std::atomic<std::uint32_t>* PerfSpeedBits();
 
+constexpr std::size_t kMaxCounters = 32;
+
+/// A static-duration event tally.
+class Counter {
+public:
+    explicit Counter(const char* name);
+
+    void Add(std::uint64_t amount = 1) {
+        value.fetch_add(amount, std::memory_order_relaxed);
+    }
+
+    const char* const name;
+    std::atomic<std::uint64_t> value{0};
+};
+
+std::size_t SnapshotCounters(const Counter** out, std::size_t capacity);
+
 } // namespace Common::HorizonProfiling
