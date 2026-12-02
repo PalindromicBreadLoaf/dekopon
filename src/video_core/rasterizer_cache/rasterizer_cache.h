@@ -1369,7 +1369,11 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
     });
 
     if (region_owner_id) {
-        dirty_regions.set({invalid_interval, region_owner_id});
+        const auto it = dirty_regions.find(addr);
+        if (it == dirty_regions.end() || it->second != region_owner_id ||
+            !boost::icl::contains(it->first, invalid_interval)) {
+            dirty_regions.set({invalid_interval, region_owner_id});
+        }
     } else {
         dirty_regions.erase(invalid_interval);
     }
