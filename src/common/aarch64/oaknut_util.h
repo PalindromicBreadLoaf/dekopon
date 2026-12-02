@@ -41,10 +41,9 @@ inline void CallFarFunction(oaknut::CodeGenerator& code, const T f) {
 template <typename T>
 inline void CallFarFunction(oaknut::VectorCodeGenerator& code, const T f) {
     static_assert(std::is_pointer_v<T>, "Argument must be a (function) pointer.");
-    // X16(IP0) and X17(IP1) is the standard veneer register
-    // LR is also available as an intermediate register
-    // https://developer.arm.com/documentation/102374/0101/Procedure-Call-Standard
-    code.MOVP2R(oaknut::util::X16, reinterpret_cast<const void*>(f));
+    // The buffer is copied elsewhere before it runs, so the PC-relative forms MOVP2R picks for a
+    // nearby target would resolve against the wrong PC.
+    code.MOV(oaknut::util::X16, reinterpret_cast<std::uint64_t>(f));
     code.BLR(oaknut::util::X16);
 }
 
