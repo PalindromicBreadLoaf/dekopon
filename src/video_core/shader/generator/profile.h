@@ -34,6 +34,10 @@ struct Profile {
     u8 has_blend_minmax_factor{};
     u8 has_minus_one_to_one_range{};
     u8 has_logic_op{};
+    /// The viewport depth range already applies the PICA depth scale and offset, so the shader
+    /// only really needs to write gl_FragDepth for W-buffering.
+    u8 depth_from_viewport{};
+    u8 implicit_tex_lod{};
 
     u8 has_gl_ext_framebuffer_fetch{};
     u8 has_gl_arm_framebuffer_fetch{};
