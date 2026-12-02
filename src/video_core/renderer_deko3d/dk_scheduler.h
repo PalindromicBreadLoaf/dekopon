@@ -56,6 +56,7 @@ private:
     static constexpr u32 NumChunks = 48;
     static constexpr u32 FlushChunkThreshold = NumChunks / 3;
     static constexpr u32 NumFences = 64;
+    static constexpr u32 ListsPerKick = 4;
 
     struct Chunk {
         DkMemBlock memblock = nullptr;
@@ -63,6 +64,7 @@ private:
     };
 
     void BeginList();
+    void KickSubmitted();
     static void AddMemoryCallback(void* user, DkCmdBuf cmdbuf, size_t min_size);
     void AttachNextChunk(size_t min_size);
 
@@ -79,6 +81,7 @@ private:
     std::array<u64, NumFences> fence_ticks{};
     u64 current_tick = 1;
     u64 completed_tick = 0;
+    u64 kicked_tick = 0;
 };
 
 // Sub-allocates a GPU-visible region linearly.

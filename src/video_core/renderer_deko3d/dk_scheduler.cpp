@@ -65,6 +65,7 @@ void Scheduler::AttachNextChunk(size_t min_size) {
         LOG_WARNING(Render, "deko3d: command memory grew to {} chunks", chunks.size());
     } else if (!IsFree(chunks[next_chunk].tick)) {
         const u64 tick = chunks[next_chunk].tick;
+        KickSubmitted();
         {
             MICROPROFILE_SCOPE(Deko3D_Wait);
             dkFenceWait(&fences[tick % NumFences], -1);
@@ -99,6 +100,7 @@ void Scheduler::Wait(u64 tick) {
     }
     const u32 slot = static_cast<u32>(tick % NumFences);
     if (fence_ticks[slot] == tick) {
+        KickSubmitted();
         MICROPROFILE_SCOPE(Deko3D_Wait);
         dkFenceWait(&fences[slot], -1);
     }
@@ -109,6 +111,7 @@ void Scheduler::Flush(bool flush_l2) {
     MICROPROFILE_SCOPE(Deko3D_Flush);
     const u32 slot = static_cast<u32>(current_tick % NumFences);
     if (fence_ticks[slot] != 0 && fence_ticks[slot] > completed_tick) {
+        KickSubmitted();
         {
             MICROPROFILE_SCOPE(Deko3D_Wait);
             dkFenceWait(&fences[slot], -1);
@@ -118,7 +121,10 @@ void Scheduler::Flush(bool flush_l2) {
 
     dkQueueSubmitCommands(queue, dkCmdBufFinishList(cmdbuf));
     dkQueueSignalFence(queue, &fences[slot], flush_l2);
-    dkQueueFlush(queue);
+    if (flush_l2 || current_tick - kicked_tick >= ListsPerKick) {
+        dkQueueFlush(queue);
+        kicked_tick = current_tick;
+    }
     fence_ticks[slot] = current_tick;
     chunks[active_chunk].tick = current_tick;
 
@@ -127,6 +133,13 @@ void Scheduler::Flush(bool flush_l2) {
 
     dkCmdBufClear(cmdbuf);
     BeginList();
+}
+
+void Scheduler::KickSubmitted() {
+    if (kicked_tick + 1 < current_tick) {
+        dkQueueFlush(queue);
+        kicked_tick = current_tick - 1;
+    }
 }
 
 void Scheduler::Finish() {
