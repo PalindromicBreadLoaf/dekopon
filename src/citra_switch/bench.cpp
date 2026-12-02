@@ -2,9 +2,12 @@
 // Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <vector>
 #include <fmt/format.h>
 #include "citra_switch/bench.h"
 #include "citra_switch/config.h"
@@ -27,9 +30,13 @@ struct Run {
     float load_delay = 6.0f;
     float warmup = 15.0f;
     float capture = 30.0f;
+    u32 resolution = 0;
+    bool unthrottled = false;
+    bool stay = false;
+    int async_gpu = -1;
 };
 
-enum class Phase { Idle, Booting, Loading, Warmup, Capturing, Done };
+enum class Phase { Idle, Booting, Loading, Warmup, Capturing, Lingering, Done };
 
 std::optional<Run> s_run;
 Phase s_phase = Phase::Idle;
@@ -37,9 +44,27 @@ Clock::time_point s_phase_start;
 Clock::time_point s_last_poll;
 unsigned int s_loads_before = 0;
 bool s_last_poll_result = false;
+std::vector<std::function<void()>> s_restores;
 
 std::string BenchPath() {
     return FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "bench.txt";
+}
+
+void PollSaveRequest() {
+    static Clock::time_point last_poll;
+    const auto now = Clock::now();
+    if (now - last_poll < std::chrono::milliseconds(500)) {
+        return;
+    }
+    last_poll = now;
+    const std::string path = FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "save.txt";
+    if (!FileUtil::Exists(path)) {
+        return;
+    }
+    std::string text;
+    FileUtil::ReadFileToString(true, path, text);
+    FileUtil::Delete(path);
+    RequestSaveState(static_cast<unsigned int>(std::max(0, std::atoi(text.c_str()))));
 }
 
 float Elapsed() {
@@ -81,6 +106,14 @@ std::optional<Run> Parse(const std::string& path) {
             run.warmup = std::strtof(value.c_str(), nullptr);
         } else if (key == "capture") {
             run.capture = std::strtof(value.c_str(), nullptr);
+        } else if (key == "unthrottled") {
+            run.unthrottled = value == "1";
+        } else if (key == "async_gpu") {
+            run.async_gpu = std::atoi(value.c_str());
+        } else if (key == "stay") {
+            run.stay = value == "1";
+        } else if (key == "resolution") {
+            run.resolution = static_cast<u32>(std::strtoul(value.c_str(), nullptr, 10));
         }
     }
     std::fclose(file);
@@ -88,6 +121,21 @@ std::optional<Run> Parse(const std::string& path) {
         return std::nullopt;
     }
     return run;
+}
+
+void EnterWarmup() {
+    const auto override_setting = [](auto& setting, auto value) {
+        s_restores.push_back([&setting, saved = setting.GetValue()] { setting.SetValue(saved); });
+        setting.SetValue(value);
+    };
+    if (s_run->resolution != 0) {
+        override_setting(Settings::values.resolution_factor, s_run->resolution);
+    }
+    if (s_run->unthrottled) {
+        override_setting(Settings::values.frame_limit, 0.0);
+        override_setting(Settings::values.use_vsync, false);
+    }
+    Enter(Phase::Warmup);
 }
 
 void StartCapture() {
@@ -129,6 +177,11 @@ std::optional<std::string> TakePending() {
     s_last_poll_result = false;
     s_run = std::move(run);
     s_phase = Phase::Idle;
+    if (s_run->async_gpu >= 0) {
+        auto& setting = Settings::values.async_gpu_emulation;
+        s_restores.push_back([&setting, saved = setting.GetValue()] { setting.SetValue(saved); });
+        setting.SetValue(s_run->async_gpu != 0);
+    }
     return s_run->rom;
 }
 
@@ -139,6 +192,7 @@ void OnGameStarted() {
 }
 
 bool Tick() {
+    PollSaveRequest();
     if (!s_run) {
         return false;
     }
@@ -155,12 +209,12 @@ bool Tick() {
             RequestLoadState(static_cast<unsigned int>(s_run->slot));
             Enter(Phase::Loading);
         } else {
-            Enter(Phase::Warmup);
+            EnterWarmup();
         }
         return false;
     case Phase::Loading:
         if (CompletedStateLoads() != s_loads_before || Elapsed() > 120.0f) {
-            Enter(Phase::Warmup);
+            EnterWarmup();
         }
         return false;
     case Phase::Warmup:
@@ -174,9 +228,22 @@ bool Tick() {
         if (Elapsed() < 1.0f || IsProfileCaptureRunning()) {
             return false;
         }
+        Enter(Phase::Lingering);
+        return false;
+    case Phase::Lingering:
+        if (Elapsed() < 15.0f) {
+            return false;
+        }
+        for (const auto& restore : s_restores) {
+            restore();
+        }
+        s_restores.clear();
         Enter(Phase::Done);
-        s_run.reset();
-        return true;
+        {
+            const bool exit_to_library = !s_run->stay;
+            s_run.reset();
+            return exit_to_library;
+        }
     }
     return false;
 }
