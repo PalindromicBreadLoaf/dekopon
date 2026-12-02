@@ -99,6 +99,12 @@ public:
         Tag(offset, offset + count, scheduler->CurrentTick());
     }
 
+    /// Long-lived data this far behind the head should be re-uploaded to prevent
+    /// a drain of the GPU
+    [[nodiscard]] bool IsDueForRelocation(u32 offset) const noexcept {
+        return (head + capacity - offset) % capacity >= capacity / 2;
+    }
+
     [[nodiscard]] u32 Capacity() const noexcept {
         return capacity;
     }

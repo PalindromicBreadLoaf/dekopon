@@ -511,24 +511,43 @@ void RasterizerDeko3D::TouchPersistentData() {
         return;
     }
     touched_tick = tick;
-    for (const UnitBinding& binding : unit_bindings) {
-        if (binding.valid) {
-            image_slot_ring.Touch(binding.image_slot - FirstDynamicImageSlot, 1);
+    for (UnitBinding& binding : unit_bindings) {
+        if (binding.valid && binding.image_slot >= FirstDynamicImageSlot) {
+            const u32 slot = binding.image_slot - FirstDynamicImageSlot;
+            image_slot_ring.Touch(slot, 1);
+            if (image_slot_ring.IsDueForRelocation(slot)) {
+                binding.valid = false;
+            }
         }
     }
     for (const u32 offset : uniform_offsets) {
         if (offset != NoOffset) {
             uniform_buffer.ring.Touch(offset, 1);
+            if (uniform_buffer.ring.IsDueForRelocation(offset)) {
+                uniforms_stale = true;
+            }
         }
     }
-    for (const u32 offset : lut_lf_offsets) {
-        if (offset != NoOffset) {
-            texture_lf_buffer.ring.Touch(offset, 256 * sizeof(Common::Vec2f));
+    for (std::size_t index = 0; index < lut_lf_offsets.size(); ++index) {
+        const u32 offset = lut_lf_offsets[index];
+        if (offset == NoOffset) {
+            continue;
+        }
+        texture_lf_buffer.ring.Touch(offset, 256 * sizeof(Common::Vec2f));
+        if (texture_lf_buffer.ring.IsDueForRelocation(offset)) {
+            if (index < Pica::LightingRegs::NumLightingSampler) {
+                pica.lighting.lut_dirty |= 1u << index;
+            } else {
+                pica.fog.lut_dirty = true;
+            }
         }
     }
     for (const u32 offset : lut_offsets) {
         if (offset != NoOffset) {
             texture_buffer.ring.Touch(offset, 256 * sizeof(Common::Vec4f));
+            if (texture_buffer.ring.IsDueForRelocation(offset)) {
+                pica.proctex.table_dirty = Pica::PicaCore::ProcTex::TableAllDirty;
+            }
         }
     }
 }

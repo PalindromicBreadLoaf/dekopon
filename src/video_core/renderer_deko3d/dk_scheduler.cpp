@@ -151,7 +151,6 @@ void FencedRing::Claim(u32 begin, u32 end) {
             scheduler->Wait(segment_ticks[segment]);
         }
     }
-    Tag(begin, end, scheduler->CurrentTick());
 }
 
 void FencedRing::Tag(u32 begin, u32 end, u64 tick) {

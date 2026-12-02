@@ -695,6 +695,7 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
     constexpr u32 ThreedNop = 0x80000040;
     dkCmdBufReplayCmds(cmdbuf, &ThreedNop, 1);
     dkCmdBufBarrier(cmdbuf, DkBarrier_None, DkInvalidateFlags_L2Cache);
+    runtime->download_buffer.ring.Retire();
     runtime->TransferEnd();
     runtime->FlushAndWait();
     dkMemBlockFlushCpuCache(staging_block, staging.offset, staging.size);
