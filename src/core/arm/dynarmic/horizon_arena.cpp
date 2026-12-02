@@ -87,24 +87,24 @@ bool CreateAliasableSegment(AliasableSegment& segment, std::size_t size) {
 }
 
 // Every alias of these pages must already be gone.
-void DestroyAliasableSegment(AliasableSegment& segment) {
+bool DestroyAliasableSegment(AliasableSegment& segment) {
     if (!segment.canonical) {
-        return;
+        return true;
     }
     const Result result = svcUnmapProcessCodeMemory(
         envGetOwnProcessHandle(), reinterpret_cast<u64>(segment.canonical),
         reinterpret_cast<u64>(segment.backing), segment.size);
     if (R_FAILED(result)) {
-        // Leaking address space is survivable.
         std::fprintf(stderr, "arena: svcUnmapProcessCodeMemory failed: %#010x\n", result);
         segment = {};
-        return;
+        return false;
     }
     virtmemLock();
     virtmemRemoveReservation(segment.reservation);
     virtmemUnlock();
     std::free(segment.backing);
     segment = {};
+    return true;
 }
 
 bool DetectSupport() {
@@ -185,14 +185,15 @@ std::uint8_t* AllocAliasable(std::size_t size, void** out_handle) {
     return static_cast<std::uint8_t*>(segment->canonical);
 }
 
-void FreeAliasable(void** handle) {
+bool FreeAliasable(void** handle) {
     if (!*handle) {
-        return;
+        return true;
     }
     auto* segment = static_cast<AliasableSegment*>(*handle);
-    DestroyAliasableSegment(*segment);
+    const bool ok = DestroyAliasableSegment(*segment);
     delete segment;
     *handle = nullptr;
+    return ok;
 }
 
 std::uint8_t* ReserveArena(std::size_t size, void** out_handle) {

@@ -91,7 +91,10 @@ struct HostBacking {
     void Free() {
 #ifdef __SWITCH__
         if (alias_handle) {
-            Core::Horizon::Arena::FreeAliasable(&alias_handle);
+            if (!Core::Horizon::Arena::FreeAliasable(&alias_handle)) {
+                LOG_CRITICAL(HW_Memory, "Could not release a {} MiB fastmem backing segment",
+                             size >> 20);
+            }
             ptr = nullptr;
             return;
         }
@@ -391,14 +394,29 @@ public:
                    arena_shadow[k] == src + static_cast<std::uint64_t>(k - p) * CITRA_PAGE_SIZE) {
                 ++k;
             }
-            Core::Horizon::Arena::UnmapAlias(ArenaVA(p), reinterpret_cast<std::uintptr_t>(src),
-                                             static_cast<std::size_t>(k - p) * CITRA_PAGE_SIZE);
+            if (!Core::Horizon::Arena::UnmapAlias(
+                    ArenaVA(p), reinterpret_cast<std::uintptr_t>(src),
+                    static_cast<std::size_t>(k - p) * CITRA_PAGE_SIZE)) {
+                u32 failed = 0;
+                for (u32 j = p; j < k; ++j) {
+                    if (!Core::Horizon::Arena::UnmapAlias(
+                            ArenaVA(j), reinterpret_cast<std::uintptr_t>(arena_shadow[j]),
+                            CITRA_PAGE_SIZE)) {
+                        ++failed;
+                    }
+                }
+                LOG_ERROR(HW_Memory,
+                          "Fastmem teardown: run at guest page 0x{:08X} ({} pages) needed a "
+                          "per-page unmap, {} pages still failed",
+                          p * CITRA_PAGE_SIZE, k - p, failed);
+            }
             for (u32 j = p; j < k; ++j) {
                 arena_shadow[j] = nullptr;
             }
             p = k;
         }
         Core::Horizon::Arena::ReleaseArena(&arena_handle);
+        LOG_INFO(HW_Memory, "Fastmem arena released");
         arena_base = nullptr;
         arena_size = 0;
         fastmem_pt_raw = nullptr;
