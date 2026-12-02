@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <cstdio>
 #include <cstdlib>
 #include "common/common_funcs.h"
 #include "common/logging/backend.h"
@@ -13,11 +14,24 @@
 // important code in the function. One way of doing this is to put all the relevant code inside a
 // lambda and force the compiler to not inline it.
 
+inline void WriteCrashMarker(const char* kind, const char* message) {
+#ifdef __SWITCH__
+    if (FILE* file = fopen("sdmc:/switch/dekopon/log/assert.txt", "a")) {
+        std::fprintf(file, "%s: %s\n", kind, message);
+        std::fclose(file);
+    }
+#else
+    (void)kind;
+    (void)message;
+#endif
+}
+
 #define ASSERT(_a_)                                                                                \
     do                                                                                             \
         if (!(_a_)) [[unlikely]] {                                                                 \
             []() CITRA_NO_INLINE CITRA_NO_RETURN {                                                 \
                 LOG_CRITICAL(Debug, "Assertion Failed!");                                          \
+                WriteCrashMarker("ASSERT", __FILE__ ":" #_a_);                                     \
                 Common::Log::Stop();                                                               \
                 Crash();                                                                           \
                 exit(1);                                                                           \
@@ -30,6 +44,7 @@
         if (!(_a_)) [[unlikely]] {                                                                 \
             [&]() CITRA_NO_INLINE CITRA_NO_RETURN {                                                \
                 LOG_CRITICAL(Debug, "Assertion Failed!\n" __VA_ARGS__);                            \
+                WriteCrashMarker("ASSERT_MSG", __FILE__ ":" #_a_);                                 \
                 Common::Log::Stop();                                                               \
                 Crash();                                                                           \
                 exit(1);                                                                           \
@@ -40,6 +55,7 @@
 #define UNREACHABLE()                                                                              \
     ([]() CITRA_NO_INLINE CITRA_NO_RETURN {                                                        \
         LOG_CRITICAL(Debug, "Unreachable code!");                                                  \
+        WriteCrashMarker("UNREACHABLE", __FILE__);                                                 \
         Common::Log::Stop();                                                                       \
         Crash();                                                                                   \
         exit(1);                                                                                   \
@@ -48,6 +64,7 @@
 #define UNREACHABLE_MSG(...)                                                                       \
     ([&]() CITRA_NO_INLINE CITRA_NO_RETURN {                                                       \
         LOG_CRITICAL(Debug, "Unreachable code!\n" __VA_ARGS__);                                    \
+        WriteCrashMarker("UNREACHABLE_MSG", __FILE__);                                             \
         Common::Log::Stop();                                                                       \
         Crash();                                                                                   \
         exit(1);                                                                                   \

@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdio>
+#include <exception>
 #include <string>
 #include <utility>
 #include <switch.h>
@@ -332,7 +333,23 @@ int main(int argc, char* argv[]) {
     if (have_socket) {
         nxlinkStdio();
     }
-    // Mount the embedded romfs for deko3D shaders
+    std::set_terminate([] {
+        if (FILE* file = fopen("sdmc:/switch/dekopon/log/assert.txt", "a")) {
+            if (const std::exception_ptr current = std::current_exception()) {
+                try {
+                    std::rethrow_exception(current);
+                } catch (const std::exception& e) {
+                    std::fprintf(file, "terminate: %s\n", e.what());
+                } catch (...) {
+                    std::fprintf(file, "terminate: unknown exception\n");
+                }
+            } else {
+                std::fprintf(file, "terminate: no active exception\n");
+            }
+            std::fclose(file);
+        }
+        std::abort();
+    });
     const bool have_romfs = R_SUCCEEDED(romfsInit());
     if (!have_romfs) {
         std::printf("Warning: romfsInit() failed.\n");
