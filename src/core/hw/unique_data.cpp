@@ -2,6 +2,7 @@
 // Licensed under GPLv2 or any later version
 // Refer to the license.txt file included.
 
+#include <mutex>
 #include <cryptopp/sha.h>
 #include "common/common_paths.h"
 #include "common/file_derived.h"
@@ -25,6 +26,7 @@ static bool local_friend_code_seed_b_signature_valid = false;
 static FileSys::OTP otp;
 static FileSys::Certificate ct_cert;
 static MovableSedFull movable;
+static std::recursive_mutex otp_mutex;
 static bool movable_signature_valid = false;
 
 bool SecureInfoA::VerifySignature() const {
@@ -141,6 +143,7 @@ SecureDataLoadStatus LoadLocalFriendCodeSeedB() {
 }
 
 SecureDataLoadStatus LoadOTP() {
+    std::scoped_lock lock{otp_mutex};
     if (otp.Valid()) {
         return SecureDataLoadStatus::Loaded;
     }
@@ -277,6 +280,7 @@ MovableSedFull& GetMovableSed() {
     return movable;
 }
 void InvalidateSecureData() {
+    std::scoped_lock lock{otp_mutex};
     secure_info_a.Invalidate();
     local_friend_code_seed_b.Invalidate();
     otp.Invalidate();
@@ -286,7 +290,7 @@ void InvalidateSecureData() {
 
 static bool GetUniqueCryptoFileKeyIV(std::vector<u8>& out_key, std::vector<u8>& out_iv,
                                      UniqueCryptoFileID id) {
-
+    std::scoped_lock lock{otp_mutex};
     LoadOTP();
 
     if (!ct_cert.IsValid() || !otp.Valid()) {
