@@ -1,0 +1,21 @@
+// SPDX-FileCopyrightText: Azahar Emulator Project
+// Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
+// SPDX-License-Identifier: GPL-2.0-or-later
+
+#pragma once
+
+#include <optional>
+#include <string>
+
+// Fun little benchmark things so profiling is consistent :>
+namespace SwitchFrontend::Bench {
+
+std::optional<std::string> TakePending();
+
+bool PendingExists();
+
+void OnGameStarted();
+
+bool Tick();
+
+} // namespace SwitchFrontend::Bench

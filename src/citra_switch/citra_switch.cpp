@@ -11,6 +11,7 @@
 #include <switch.h>
 
 #include "citra_switch/amiibo_session.h"
+#include "citra_switch/bench.h"
 #include "citra_switch/applets/swkbd.h"
 #include "citra_switch/updater.h"
 #include "citra_switch/config.h"
@@ -217,8 +218,15 @@ void RunGame(PadState& pad, const std::string& rom) {
     SwitchFrontend::ResetPointer();
 
     if (SwitchFrontend::BootRom(rom)) {
+        SwitchFrontend::Bench::OnGameStarted();
         u64 prev_held = 0;
         u64 prev_input = 0;
+        bool prev_menu_open = false;
+        u64 suppressed_input = 0;
+        u64 chord_wait_buttons = 0;
+        u64 chord_wait_tick = 0;
+        u64 chord_replay_buttons = 0;
+        u64 chord_replay_tick = 0;
         while (appletMainLoop()) {
             // Blocks
             SwitchFrontend::PumpKeyboard();
@@ -240,9 +248,51 @@ void RunGame(PadState& pad, const std::string& rom) {
 
             const bool menu_open = SwitchFrontend::IsQuickMenuOpen();
 
+            // Kinda funky workaround to prevent the menu press from reaching the running game.
+            if (prev_menu_open && !menu_open) {
+                suppressed_input = state.buttons;
+            }
+            suppressed_input &= state.buttons;
+            prev_menu_open = menu_open;
+
+            const u64 now = armGetSystemTick();
+            const u64 chord_grace = armNsToTicks(100'000'000);
+            const u64 lone_chord = held & chord;
+            if (lone_chord == 0 || lone_chord == chord) {
+                if (chord_wait_buttons != 0 && lone_chord == 0 && !menu_open &&
+                    now - chord_wait_tick < chord_grace) {
+                    chord_replay_buttons = chord_wait_buttons;
+                    chord_replay_tick = now;
+                }
+                chord_wait_buttons = 0;
+            } else if ((prev_held & chord) == 0) {
+                chord_wait_buttons = lone_chord;
+                chord_wait_tick = now;
+            }
+            const bool chord_waiting =
+                chord_wait_buttons != 0 && now - chord_wait_tick < chord_grace;
+            if (chord_replay_buttons != 0 && now - chord_replay_tick >= chord_grace) {
+                chord_replay_buttons = 0;
+            }
+            const auto chord_input = [](u64 npad) {
+                u64 buttons = 0;
+                for (const auto& [source, target] : button_map) {
+                    if ((npad & source) != 0) {
+                        buttons |= SwitchFrontend::ButtonMask(target);
+                    }
+                }
+                return buttons;
+            };
+
             // While the menu is up the guest sees neutral input.
+            SwitchFrontend::InputState guest_state = state;
+            guest_state.buttons &= ~suppressed_input;
+            if (chord_waiting) {
+                guest_state.buttons &= ~chord_input(chord_wait_buttons);
+            }
+            guest_state.buttons |= chord_input(chord_replay_buttons);
             SwitchFrontend::UpdateInput(menu_open || chord_edge ? SwitchFrontend::InputState{}
-                                                                : state);
+                                                                : guest_state);
 
             if (menu_open && !chord_edge) {
                 const SwitchFrontend::MenuDirections dpad = SwitchFrontend::RotateMenuDirections({
@@ -297,7 +347,7 @@ void RunGame(PadState& pad, const std::string& rom) {
 
             prev_held = held;
             prev_input = state.buttons;
-            if (!SwitchFrontend::IsRunning()) {
+            if (!SwitchFrontend::IsRunning() || SwitchFrontend::Bench::Tick()) {
                 break;
             }
             // The async GPU thread shares core 0 with this loop.
@@ -388,6 +438,8 @@ int main(int argc, char* argv[]) {
         if (!pending_rom.empty()) {
             rom = std::move(pending_rom);
             pending_rom.clear();
+        } else if (auto bench_rom = SwitchFrontend::Bench::TakePending()) {
+            rom = std::move(*bench_rom);
         } else {
             std::optional<std::string> choice = SwitchFrontend::RunShell();
             if (!choice) {

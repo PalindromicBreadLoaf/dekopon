@@ -227,10 +227,11 @@ void SetMovieThrottleEnabled(bool enabled);
 std::int32_t GetMovieThrottleClockPercentage();
 void SetMovieThrottleClockPercentage(std::int32_t percentage);
 
-// Queues a save state operation on `slot`. The emulation thread performs it at the next safe
-// point and reports the outcome as an on-screen toast.
+// Queues a save state operation on `slot`.
 bool RequestSaveState(unsigned int slot);
 bool RequestLoadState(unsigned int slot);
+// Successful state loads since boot.
+unsigned int CompletedStateLoads();
 
 // Removes the state in `slot`, if any.
 bool DeleteSaveState(unsigned int slot);

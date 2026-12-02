@@ -15,6 +15,7 @@
 #include "citra_switch/config.h"
 #include "citra_switch/settings_menu.h"
 #include "citra_switch/settings_registry.h"
+#include "citra_switch/bench.h"
 #include "citra_switch/shell/shell.h"
 #include "citra_switch/shell/shell_common.h"
 #include "citra_switch/shell/shell_library.h"
@@ -188,6 +189,9 @@ std::optional<std::string> RunShell() {
         Shell::PumpBackgroundTask();
         Shell::Updater::Pump();
         Shell::Library::Pump();
+        if (Bench::PendingExists()) {
+            Shell::RequestLaunch({});
+        }
     });
 
     if (!s_notice.empty()) {

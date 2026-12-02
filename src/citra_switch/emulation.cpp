@@ -189,11 +189,16 @@ bool CurrentSaveStateKey(u64& program_id, u64& movie_id) {
     return true;
 }
 
+std::atomic<unsigned int> s_completed_state_loads{0};
+
 // Turns a completed save state request into an on-screen message.
 void ReportSaveStateEvent(Core::System& system) {
     const auto event = system.TakeSaveStateEvent();
     if (!event) {
         return;
+    }
+    if (event->loading && event->success) {
+        s_completed_state_loads.fetch_add(1, std::memory_order_relaxed);
     }
     const char* verb = event->loading ? "Load" : "Save";
     if (event->success) {
@@ -630,6 +635,10 @@ bool RequestSaveState(unsigned int slot) {
         return false;
     }
     return system.SendSignal(Core::System::Signal::Save, slot);
+}
+
+unsigned int CompletedStateLoads() {
+    return s_completed_state_loads.load(std::memory_order_relaxed);
 }
 
 bool RequestLoadState(unsigned int slot) {
