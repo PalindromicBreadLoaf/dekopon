@@ -30,6 +30,8 @@ add_executable(citra_switch
     horizon_exception.cpp
     horizon_exception_entry.S
     horizon_exception_entry.h
+    horizon_sampler.cpp
+    horizon_sampler.h
     horizon_sys_stubs.cpp
     input.cpp
     input.h

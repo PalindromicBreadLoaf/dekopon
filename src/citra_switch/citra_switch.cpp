@@ -13,10 +13,12 @@
 #include "citra_switch/applets/swkbd.h"
 #include "citra_switch/updater.h"
 #include "citra_switch/config.h"
+#include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
 #include "citra_switch/menu.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/usb_storage.h"
+#include "common/horizon_profiling.h"
 #include "common/horizon_thread.h"
 
 namespace Common {
@@ -301,6 +303,7 @@ void RunGame(PadState& pad, const std::string& rom) {
             svcSleepThread(4'000'000);
         }
         SwitchFrontend::EndRealAmiibo();
+        SwitchFrontend::ShutdownProfileCapture();
         SwitchFrontend::StopRom();
         if (SwitchFrontend::ArticDisconnected()) {
             SwitchFrontend::SetMenuNotice(
@@ -357,6 +360,7 @@ int main(int argc, char* argv[]) {
     if (!Common::Horizon::PinCurrentThread(Common::Horizon::CoreFrontend)) {
         std::printf("Warning: failed to pin frontend thread to core 0.\n");
     }
+    Common::HorizonProfiling::RegisterCurrentThread("Main");
 
     if (!SwitchFrontend::InitUsbStorage()) {
         std::printf("Warning: %s\n", SwitchFrontend::UsbStorageError().c_str());
@@ -396,6 +400,7 @@ int main(int argc, char* argv[]) {
     }
 
     SwitchFrontend::ShutdownMenu();
+    SwitchFrontend::ShutdownProfileCapture();
     SwitchFrontend::ShutdownInput();
     StopSixAxis();
     SwitchFrontend::Shutdown();

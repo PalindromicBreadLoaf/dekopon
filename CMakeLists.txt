@@ -199,6 +199,12 @@ endif()
 
 # Resolve options for the Nintendo Switch build.
 if (DEKOPON)
+    option(DEKOPON_FRAME_POINTERS "Keep frame pointers for the sampling profiler" OFF)
+    if (DEKOPON_FRAME_POINTERS)
+        add_definitions(-DDEKOPON_FRAME_POINTERS)
+        add_compile_options(-fno-omit-frame-pointer -mno-omit-leaf-frame-pointer)
+    endif()
+
     set(ENABLE_QT OFF CACHE BOOL "Disabled for Switch" FORCE)
     set(ENABLE_QT_TRANSLATION OFF CACHE BOOL "Disabled for Switch" FORCE)
     set(ENABLE_QT_UPDATE_CHECKER OFF CACHE BOOL "Disabled for Switch" FORCE)

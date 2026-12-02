@@ -9,9 +9,14 @@
 #include <string>
 #include <vector>
 
+#include <fmt/format.h>
+
+#include "common/file_util.h"
+#include "common/settings.h"
 #include "citra_switch/amiibo_session.h"
 #include "citra_switch/camera/still_image_camera.h"
 #include "citra_switch/config.h"
+#include "citra_switch/horizon_sampler.h"
 #include "citra_switch/menu_data.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/settings_menu.h"
@@ -52,6 +57,7 @@ enum class Item {
     ClearCamera,
     Resume,
     ExitGame,
+    CaptureProfile,
 };
 
 struct Row {
@@ -326,12 +332,34 @@ void PersistCheats() {
     s_cheats_dirty = false;
 }
 
+void ToggleProfileCapture() {
+    if (SwitchFrontend::IsProfileCaptureRunning()) {
+        SwitchFrontend::StopProfileCapture();
+        return;
+    }
+    u64 title_id = 0;
+    auto& system = Core::System::GetInstance();
+    if (system.IsPoweredOn()) {
+        system.GetAppLoader().ReadProgramId(title_id);
+    }
+    const auto& settings = Settings::values;
+    const std::string description =
+        fmt::format("title {:016x}, api {}, res {}x, fastmem {}, async gpu {}\n", title_id,
+                    static_cast<int>(settings.graphics_api.GetValue()),
+                    settings.resolution_factor.GetValue(),
+                    settings.fastmem.GetValue() ? "on" : "off",
+                    settings.async_gpu_emulation.GetValue() ? "on" : "off");
+    SwitchFrontend::StartProfileCapture(SwitchFrontend::kProfileCaptureSeconds, description,
+                                        FileUtil::GetUserPath(FileUtil::UserPath::LogDir));
+}
+
 // Rebuilds the visible rows for the active page and keeps the cursor in range.
 void BuildHomeRows() {
     s_rows.push_back({Item::Resume});
     s_rows.push_back({Item::ExitGame});
     s_rows.push_back({Item::SaveHere});
     s_rows.push_back({Item::LoadHere});
+    s_rows.push_back({Item::CaptureProfile});
     s_rows.push_back({Item::Separator, 0});
     for (int page = static_cast<int>(Page::Display); page <= static_cast<int>(Page::System);
          ++page) {
@@ -483,6 +511,9 @@ std::string Label(const Row& row) {
         return "Resume Game";
     case Item::ExitGame:
         return "Exit to Library";
+    case Item::CaptureProfile:
+        return SwitchFrontend::IsProfileCaptureRunning() ? "Stop Profile Capture"
+                                                         : "Capture Profile (30 s)";
     }
     return "";
 }
@@ -527,6 +558,9 @@ void Adjust(const Row& row, int dir) {
         break;
     case Item::CameraTargetRow:
         StepCameraTarget(dir);
+        break;
+    case Item::CaptureProfile:
+        ToggleProfileCapture();
         break;
     default:
         break;

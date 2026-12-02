@@ -11,6 +11,9 @@
 #include "audio_core/hle/hle.h"
 #include "audio_core/lle/lle.h"
 #include "common/arch.h"
+#ifdef __SWITCH__
+#include "common/horizon_profiling.h"
+#endif
 #include "common/logging/log.h"
 #include "common/microprofile.h"
 #include "common/scope_exit.h"
@@ -571,6 +574,10 @@ PerfStats::Results System::GetAndResetPerfStats() {
         return PerfStats::Results{};
     }
     const auto results = perf_stats->GetAndResetStats(timing->GetGlobalTimeUs());
+#ifdef __SWITCH__
+    Common::HorizonProfiling::PublishPerf({static_cast<float>(results.game_fps),
+                                           static_cast<float>(results.emulation_speed)});
+#endif
     LogPerfStats(results);
     return results;
 }
