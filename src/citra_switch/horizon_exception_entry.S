@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Azahar Emulator Project
 // Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // Replacement for libnx's __libnx_exception_entry, which crt0 branches to when the kernel re-enters
 // the module with an exception instead of a boot.

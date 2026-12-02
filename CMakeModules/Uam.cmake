@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: Azahar Emulator Project
 # Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 
 set(UAM_ROOT "${CMAKE_SOURCE_DIR}/../uam" CACHE PATH "Root of the uam checkout")
 

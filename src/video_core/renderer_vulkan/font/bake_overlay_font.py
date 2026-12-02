@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: Azahar Emulator Project
 # Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Bakes an anti-aliased glyph atlas for the on-screen overlay from a TrueType font
 # and emit a generated overlay_font.{h,cpp}.
@@ -29,7 +29,7 @@ WHITE = 4          # Side of the reserved solid white block.
 SPDX = (
     "// SPDX-FileCopyrightText: Azahar Emulator Project\n"
     "// Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)\n"
-    "// SPDX-License-Identifier: GPL-2.0-or-later\n"
+    "// SPDX-License-Identifier: GPL-3.0-or-later\n"
 )
 
 

@@ -1,6 +1,6 @@
 // SPDX-FileCopyrightText: Azahar Emulator Project
 // Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // This file is compiled into the isolated uam blob, not into video_core. It is the only part of
 // that blob the rest of the backend can reach (see CMakeModules/Uam.cmake).
