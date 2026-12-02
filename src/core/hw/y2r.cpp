@@ -5,7 +5,11 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstring>
 #include <memory>
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 #include "common/assert.h"
 #include "common/color.h"
 #include "common/common_types.h"
@@ -24,11 +28,76 @@ static const std::size_t MAX_TILES = 1024 / 8;
 static const std::size_t TILE_SIZE = 8 * 8;
 using ImageTile = std::array<u32, TILE_SIZE>;
 
+#if defined(__aarch64__)
+static inline uint32x4_t PackRGB(int32x4_t cY, int32x4_t U, int32x4_t V,
+                                 const CoefficientSet& c) {
+    constexpr s32 rounding_offset = 0x18;
+    int32x4_t r = vmlaq_n_s32(cY, V, c[1]);
+    int32x4_t g = vmlsq_n_s32(vmlsq_n_s32(cY, V, c[2]), U, c[3]);
+    int32x4_t b = vmlaq_n_s32(cY, U, c[4]);
+    r = vshrq_n_s32(vaddq_s32(vshrq_n_s32(r, 3), vdupq_n_s32(c[5] + rounding_offset)), 5);
+    g = vshrq_n_s32(vaddq_s32(vshrq_n_s32(g, 3), vdupq_n_s32(c[6] + rounding_offset)), 5);
+    b = vshrq_n_s32(vaddq_s32(vshrq_n_s32(b, 3), vdupq_n_s32(c[7] + rounding_offset)), 5);
+    const int32x4_t zero = vdupq_n_s32(0);
+    const int32x4_t max = vdupq_n_s32(0xFF);
+    const uint32x4_t ur = vreinterpretq_u32_s32(vminq_s32(vmaxq_s32(r, zero), max));
+    const uint32x4_t ug = vreinterpretq_u32_s32(vminq_s32(vmaxq_s32(g, zero), max));
+    const uint32x4_t ub = vreinterpretq_u32_s32(vminq_s32(vmaxq_s32(b, zero), max));
+    return vorrq_u32(vorrq_u32(vshlq_n_u32(ur, 24), vshlq_n_u32(ug, 16)), vshlq_n_u32(ub, 8));
+}
+
+static inline void ConvertRun8(uint8x8_t y8, uint8x8_t u8, uint8x8_t v8, u32* out,
+                               const CoefficientSet& c) {
+    const int16x8_t Y = vreinterpretq_s16_u16(vmovl_u8(y8));
+    const int16x8_t U = vreinterpretq_s16_u16(vmovl_u8(u8));
+    const int16x8_t V = vreinterpretq_s16_u16(vmovl_u8(v8));
+    const int32x4_t cY_lo = vmulq_n_s32(vmovl_s16(vget_low_s16(Y)), c[0]);
+    const int32x4_t cY_hi = vmulq_n_s32(vmovl_s16(vget_high_s16(Y)), c[0]);
+    vst1q_u32(out, PackRGB(cY_lo, vmovl_s16(vget_low_s16(U)), vmovl_s16(vget_low_s16(V)), c));
+    vst1q_u32(out + 4,
+              PackRGB(cY_hi, vmovl_s16(vget_high_s16(U)), vmovl_s16(vget_high_s16(V)), c));
+}
+
+static inline uint8x8_t DuplicateChroma(const u8* src) {
+    u32 four;
+    std::memcpy(&four, src, sizeof(four));
+    const uint8x8_t v = vreinterpret_u8_u32(vdup_n_u32(four));
+    return vzip1_u8(v, v);
+}
+#endif
+
 /// Converts a image strip from the source YUV format into individual 8x8 RGB32 tiles.
 template <InputFormat input_format>
 static void ConvertYUVToRGB(const u8* input_Y, const u8* input_U, const u8* input_V,
                             ImageTile output[], unsigned int width, unsigned int height,
                             const CoefficientSet& coefficients) {
+#if defined(__aarch64__)
+    for (unsigned int y = 0; y < height; ++y) {
+        for (unsigned int x = 0; x < width; x += 8) {
+            u32* out = &output[x / 8][y * 8];
+            if constexpr (input_format == InputFormat::YUV422_Indiv8 ||
+                          input_format == InputFormat::YUV422_Indiv16) {
+                const unsigned int c = (y * width + x) / 2;
+                ConvertRun8(vld1_u8(input_Y + y * width + x), DuplicateChroma(input_U + c),
+                            DuplicateChroma(input_V + c), out, coefficients);
+            } else if constexpr (input_format == InputFormat::YUV420_Indiv8 ||
+                                 input_format == InputFormat::YUV420_Indiv16) {
+                const unsigned int c = ((y / 2) * width + x) / 2;
+                ConvertRun8(vld1_u8(input_Y + y * width + x), DuplicateChroma(input_U + c),
+                            DuplicateChroma(input_V + c), out, coefficients);
+            } else if constexpr (input_format == InputFormat::YUYV422_Interleaved) {
+                const uint8x8x2_t yc = vld2_u8(input_Y + (y * width + x) * 2);
+                const uint8x8_t u = vuzp1_u8(yc.val[1], yc.val[1]);
+                const uint8x8_t v = vuzp2_u8(yc.val[1], yc.val[1]);
+                ConvertRun8(yc.val[0], vzip1_u8(u, u), vzip1_u8(v, v), out, coefficients);
+            } else {
+                UNREACHABLE_MSG("Unknown Y2R input format {}", input_format);
+                return;
+            }
+        }
+    }
+#else
+
 
     for (unsigned int y = 0; y < height; ++y) {
         for (unsigned int x = 0; x < width; ++x) {
@@ -75,6 +144,7 @@ static void ConvertYUVToRGB(const u8* input_Y, const u8* input_U, const u8* inpu
                    ((u32)std::clamp(b >> 5, 0, 0xFF) << 8);
         }
     }
+#endif
 }
 
 /// Simulates an incoming CDMA transfer. The N parameter is used to automatically convert 16-bit
@@ -88,8 +158,12 @@ static void ReceiveData(Memory::MemorySystem& memory, u8* output, ConversionBuff
     ASSERT(amount_of_data % output_unit == 0);
 
     while (amount_of_data > 0) {
-        for (std::size_t i = 0; i < output_unit; ++i) {
-            output[i] = input[i * N];
+        if constexpr (N == 1) {
+            std::memcpy(output, input, output_unit);
+        } else {
+            for (std::size_t i = 0; i < output_unit; ++i) {
+                output[i] = input[i * N];
+            }
         }
 
         output += output_unit;
