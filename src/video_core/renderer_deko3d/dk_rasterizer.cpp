@@ -671,7 +671,7 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
         sync_value_lut(proctex.alpha_map_table, fs_data.proctex_alpha_map_offset, lut_offsets[2]);
     }
 
-    if (pica.proctex.lut_dirty) {
+    if (pica.proctex.color_lut_dirty) {
         auto* new_data = reinterpret_cast<Common::Vec4f*>(buffer + bytes_used);
         for (u32 i = 0; i < proctex.color_table.size(); ++i) {
             new_data[i] = proctex.color_table[i].ToVector() / 255.0f;
@@ -681,7 +681,7 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
         fs_data_dirty = true;
         bytes_used += proctex.color_table.size() * sizeof(Common::Vec4f);
     }
-    if (pica.proctex.diff_lut_dirty) {
+    if (pica.proctex.color_diff_lut_dirty) {
         auto* new_data = reinterpret_cast<Common::Vec4f*>(buffer + bytes_used);
         for (u32 i = 0; i < proctex.color_diff_table.size(); ++i) {
             new_data[i] = proctex.color_diff_table[i].ToVector() / 255.0f;
@@ -1179,7 +1179,8 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     // The ubershader reads its configuration from the fs_config block. Specialised shaders bake it in.
     DkGpuAddr fs_config_addr = 0;
     if (use_uber) {
-        const Pica::Shader::FSConfig fs_config{regs};
+        // Unnormalized: the ubershader reads the TEV multipliers from the raw scale bits.
+        const Pica::Shader::FSConfig fs_config{regs, false};
         const FSConfigUniformData fs_config_data = BuildFSConfigUniform(fs_config);
         u32 offset = 0;
         u8* const ptr = MapStream(uniform_buffer,
@@ -1275,18 +1276,19 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBarrier(cb, barrier, invalidate);
     }
 
-    const auto viewport_info = fb_helper.Viewport();
-    const DkViewport viewport = {static_cast<float>(viewport_info.x),
-                                 static_cast<float>(viewport_info.y),
-                                 static_cast<float>(viewport_info.width),
-                                 static_cast<float>(viewport_info.height),
-                                 viewport_near,
-                                 viewport_far};
-    const auto draw_rect = fb_helper.DrawRect();
-    const DkScissor scissor_rect = {draw_rect.left, draw_rect.bottom, draw_rect.GetWidth(),
-                                    draw_rect.GetHeight()};
-    dkCmdBufSetViewports(cb, 0, &viewport, 1);
-    dkCmdBufSetScissors(cb, 0, &scissor_rect, 1);
+    const auto set_placement = [&](const VideoCore::ViewportPlacement& placement) {
+        const auto& viewport_info = placement.viewport;
+        const DkViewport viewport = {static_cast<float>(viewport_info.x),
+                                     static_cast<float>(viewport_info.y),
+                                     static_cast<float>(viewport_info.width),
+                                     static_cast<float>(viewport_info.height),
+                                     viewport_near,
+                                     viewport_far};
+        const auto& rect = placement.draw_rect;
+        const DkScissor scissor_rect = {rect.left, rect.bottom, rect.GetWidth(), rect.GetHeight()};
+        dkCmdBufSetViewports(cb, 0, &viewport, 1);
+        dkCmdBufSetScissors(cb, 0, &scissor_rect, 1);
+    };
 
     const bool rebind = !bound_state_valid;
     if (rebind) {
@@ -1371,10 +1373,15 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBindVtxBuffers(cb, 0, extents.data(), accel_binding_count);
         if (is_indexed) {
             dkCmdBufBindIdxBuffer(cb, accel_index_format, accel_index_addr);
-            dkCmdBufDrawIndexed(cb, accel_topology, regs.pipeline.num_vertices, 1, 0,
-                                -static_cast<s32>(vertex_info.vs_input_index_min), 0);
-        } else {
-            dkCmdBufDraw(cb, accel_topology, regs.pipeline.num_vertices, 1, 0, 0);
+        }
+        for (const auto& placement : fb_helper.Placements()) {
+            set_placement(placement);
+            if (is_indexed) {
+                dkCmdBufDrawIndexed(cb, accel_topology, regs.pipeline.num_vertices, 1, 0,
+                                    -static_cast<s32>(vertex_info.vs_input_index_min), 0);
+            } else {
+                dkCmdBufDraw(cb, accel_topology, regs.pipeline.num_vertices, 1, 0, 0);
+            }
         }
     } else {
         static constexpr std::array<std::pair<u32, u32>, 8> attrib_layout = {{
@@ -1392,7 +1399,10 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBindVtxAttribState(cb, attribs.data(), attribs.size());
         dkCmdBufBindVtxBufferState(cb, &buffer_state, 1);
         dkCmdBufBindVtxBuffer(cb, 0, vertex_addr, vertex_bytes);
-        dkCmdBufDraw(cb, DkPrimitive_Triangles, vertex_count, 1, 0, 0);
+        for (const auto& placement : fb_helper.Placements()) {
+            set_placement(placement);
+            dkCmdBufDraw(cb, DkPrimitive_Triangles, vertex_count, 1, 0, 0);
+        }
     }
     bound_state_valid = true;
     runtime.MarkRenderPending();

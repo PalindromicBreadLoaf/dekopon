@@ -1,6 +1,6 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #include <algorithm>
 #include <limits>
@@ -31,11 +31,17 @@ Swapchain::~Swapchain() {
 void Swapchain::Create(u32 width_, u32 height_, vk::SurfaceKHR surface_, bool low_refresh_rate_) {
     width = width_;
     height = height_;
+    const auto old_surface = surface;
     surface = surface_;
     low_refresh_rate = low_refresh_rate_;
     needs_recreation = false;
 
     Destroy();
+
+    // destroy the old surface if it wasn't already null
+    if (old_surface && old_surface != surface) {
+        instance.GetInstance().destroySurfaceKHR(old_surface);
+    }
 
     SetPresentMode();
     if (needs_recreation) {
@@ -272,6 +278,7 @@ void Swapchain::Destroy() {
     }
     image_acquired.clear();
     present_ready.clear();
+    images.clear();
 }
 
 void Swapchain::RefreshSemaphores() {

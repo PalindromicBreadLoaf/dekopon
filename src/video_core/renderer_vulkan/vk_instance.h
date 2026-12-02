@@ -1,6 +1,6 @@
 // Copyright 2022-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #pragma once
 
@@ -146,14 +146,36 @@ public:
         return extended_dynamic_state;
     }
 
-    /// Returns true when the whole blending state can be set per draw.
+    /// Returns true when the whole blending state, including blend enable and logic op, can be
+    /// set per draw.
     bool IsDynamicBlendSupported() const {
-        return dynamic_color_blend && (NeedsLogicOpEmulation() || dynamic_logic_op);
+        return dynamic_blend_enable && dynamic_blend_equation && dynamic_color_write_mask &&
+               (NeedsLogicOpEmulation() || dynamic_logic_op);
     }
 
     /// Returns true when logic op enable and the op itself are dynamic state.
     bool IsDynamicLogicOpSupported() const {
         return dynamic_logic_op && !NeedsLogicOpEmulation();
+    }
+
+    /// Returns true when the driver loses some dynamic states when a new pipeline is bound
+    bool LosesDynamicStateOnPipelineChange() const {
+        return loses_dynamic_state_on_pipeline_change;
+    }
+
+    /// Returns true when VK_EXT_vertex_input_dynamic_state is supported
+    bool IsVertexInputDynamicStateSupported() const {
+        return vertex_input_dynamic_state;
+    }
+
+    /// Returns true when the color blend equation can be dynamic (VK_EXT_extended_dynamic_state3)
+    bool IsDynamicBlendEquationSupported() const {
+        return dynamic_blend_equation;
+    }
+
+    /// Returns true when the color write mask can be dynamic (VK_EXT_extended_dynamic_state3)
+    bool IsDynamicColorWriteMaskSupported() const {
+        return dynamic_color_write_mask;
     }
 
     /// Returns true when VK_EXT_custom_border_color is supported
@@ -164,6 +186,11 @@ public:
     /// Returns true when VK_EXT_index_type_uint8 is supported
     bool IsIndexTypeUint8Supported() const {
         return index_type_uint8;
+    }
+
+    /// Returns true when VK_EXT_robustness2 is supported
+    bool IsNullDescriptorSupported() const {
+        return null_descriptor;
     }
 
     /// Returns true when VK_EXT_fragment_shader_interlock is supported
@@ -266,6 +293,13 @@ public:
         return triangle_fan_supported;
     }
 
+    // Returns true when shaderStorageImageMultisample, sampleRateShading,
+    // VK_KHR_create_renderpass2, VK_KHR_depth_stencil_resolve
+    bool IsMultiSampleSupported() const {
+        return features.shaderStorageImageMultisample && features.sampleRateShading &&
+               create_renderpass2 && depth_stencil_resolve;
+    }
+
     /// Returns true if dynamic indices can be used inside shaders.
     bool IsImageArrayDynamicIndexSupported() const {
         return features.shaderSampledImageArrayDynamicIndexing;
@@ -341,12 +375,19 @@ protected:
     u32 min_vertex_stride_alignment{1};
     bool timeline_semaphores{};
     bool extended_dynamic_state{};
-    bool dynamic_color_blend{};
+    bool loses_dynamic_state_on_pipeline_change{};
+    bool dynamic_blend_equation{};
+    bool vertex_input_dynamic_state{};
+    bool dynamic_color_write_mask{};
+    bool dynamic_blend_enable{};
     bool dynamic_logic_op{};
     bool custom_border_color{};
     bool index_type_uint8{};
+    bool null_descriptor{};
     bool fragment_shader_interlock{};
     bool image_format_list{};
+    bool create_renderpass2{};
+    bool depth_stencil_resolve{};
     bool pipeline_creation_cache_control{};
     bool fragment_shader_barycentric{};
     bool shader_stencil_export{};

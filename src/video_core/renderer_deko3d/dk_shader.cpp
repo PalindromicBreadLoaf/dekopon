@@ -48,12 +48,11 @@ FSConfigUniformData BuildFSConfigUniform(const Pica::Shader::FSConfig& config) {
         data.light[i >> 2][i & 3] = lighting.lights[i].raw;
     }
 
-    // 7 lighting LUTs (d0, d1, sp, fr, rr, rg, rb), raw config + scale.
+    // 7 lighting LUTs (d0, d1, sp, fr, rr, rg, rb).
     const std::array luts = {&lighting.lut_d0, &lighting.lut_d1, &lighting.lut_sp, &lighting.lut_fr,
                              &lighting.lut_rr, &lighting.lut_rg, &lighting.lut_rb};
     for (u32 i = 0; i < luts.size(); ++i) {
         data.lut_raw[i >> 2][i & 3] = luts[i]->raw;
-        data.lut_scale[i >> 2][i & 3] = luts[i]->GetScale();
     }
 
     return data;

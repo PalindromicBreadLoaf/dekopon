@@ -1,6 +1,6 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #pragma once
 
@@ -50,15 +50,22 @@ struct BlendConfig {
         eq = static_cast<Pica::FramebufferRegs::BlendEquation>(UINT32_MAX);
     }
 
-    bool RequiresMinMaxEmulation() {
+    bool RequiresMinMaxEmulation() const {
         return eq == Pica::FramebufferRegs::BlendEquation::Min ||
                eq == Pica::FramebufferRegs::BlendEquation::Max;
+    }
+
+    bool UsesNoOpFactors() const {
+        return src_factor == Pica::FramebufferRegs::BlendFactor::One &&
+               dst_factor == Pica::FramebufferRegs::BlendFactor::One;
     }
 };
 static_assert(std::has_unique_object_representations_v<BlendConfig>);
 
 struct FramebufferConfig {
     explicit FramebufferConfig(const Pica::RegsInternal& regs);
+
+    void Normalize();
 
     union {
         u32 raw{};
@@ -155,6 +162,8 @@ static_assert(std::has_unique_object_representations_v<TextureBorder>);
 struct TextureConfig {
     explicit TextureConfig(const Pica::TexturingRegs& regs);
 
+    void Normalize();
+
     union {
         u32 raw{};
         BitField<0, 3, Pica::TexturingRegs::TextureConfig::TextureType> texture0_type;
@@ -216,8 +225,6 @@ union Light {
     BitField<0, 3, u16> num;
     BitField<3, 1, u16> directional;
     BitField<4, 1, u16> two_sided_diffuse;
-    BitField<5, 1, u16> dist_atten_enable;
-    BitField<6, 1, u16> spot_atten_enable;
     BitField<7, 1, u16> geometric_factor_0;
     BitField<8, 1, u16> geometric_factor_1;
     BitField<9, 1, u16> shadow_enable;
@@ -233,8 +240,7 @@ union Light {
 
                                    // fields
                                    FIELD_HASH(num), FIELD_HASH(directional),
-                                   FIELD_HASH(two_sided_diffuse), FIELD_HASH(dist_atten_enable),
-                                   FIELD_HASH(spot_atten_enable), FIELD_HASH(geometric_factor_0),
+                                   FIELD_HASH(two_sided_diffuse), FIELD_HASH(geometric_factor_0),
                                    FIELD_HASH(geometric_factor_1), FIELD_HASH(shadow_enable));
     }
 };
@@ -248,15 +254,6 @@ struct LutConfig {
         BitField<2, 3, Pica::LightingRegs::LightingLutInput> type;
     };
 
-    // Needed for std::has_unique_object_representations_v
-    u32 scale_bits;
-    inline f32 GetScale() const noexcept {
-        return std::bit_cast<f32>(scale_bits);
-    }
-    inline void SetScale(f32 value) noexcept {
-        scale_bits = std::bit_cast<u32>(value);
-    }
-
     static consteval u64 StructHash() {
         constexpr u64 STRUCT_VERSION = 0;
 
@@ -267,14 +264,16 @@ struct LutConfig {
                                    LAYOUT_HASH,
 
                                    // fields
-                                   FIELD_HASH(enable), FIELD_HASH(abs_input), FIELD_HASH(type),
-                                   FIELD_HASH(scale_bits));
+                                   FIELD_HASH(enable), FIELD_HASH(abs_input), FIELD_HASH(type));
     }
 };
 static_assert(std::has_unique_object_representations_v<LutConfig>);
 
 struct LightConfig {
+    LightConfig() = default;
     explicit LightConfig(const Pica::LightingRegs& regs);
+
+    void Normalize();
 
     union {
         u32 raw{};
@@ -330,6 +329,7 @@ struct LightConfig {
 static_assert(std::has_unique_object_representations_v<LightConfig>);
 
 struct ProcTexConfig {
+    ProcTexConfig() = default;
     explicit ProcTexConfig(const Pica::TexturingRegs& regs);
 
     union {
@@ -389,7 +389,9 @@ union UserConfig {
 static_assert(std::has_unique_object_representations_v<UserConfig>);
 
 struct FSConfig {
-    explicit FSConfig(const Pica::RegsInternal& regs);
+    explicit FSConfig(const Pica::RegsInternal& regs, bool normalize = true);
+
+    void Normalize();
 
     [[nodiscard]] bool TevStageUpdatesCombinerBufferColor(u32 stage_index) const {
         return (stage_index < 4) && (texture.combiner_buffer_input & (1 << stage_index));
@@ -402,7 +404,10 @@ struct FSConfig {
     [[nodiscard]] bool UsesSpirvIncompatibleConfig() const {
         const auto texture0_type = texture.texture0_type.Value();
         return texture0_type == Pica::TexturingRegs::TextureConfig::ShadowCube ||
-               framebuffer.shadow_rendering.Value();
+               framebuffer.shadow_rendering.Value() ||
+               // Min/max blend emulation is only implemented in the GLSL generator.
+               framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||
+               framebuffer.requested_alpha_blend.RequiresMinMaxEmulation();
     }
 
     void ApplyProfile(const Profile& profile) {
@@ -430,9 +435,9 @@ struct FSConfig {
     ProcTexConfig proctex;
 
     static consteval u64 StructHash() {
-        // 1: configs are canonicalized before hashing, so old caches are keyed by hashes the
-        // runtime no longer computes.
-        constexpr u64 STRUCT_VERSION = 1;
+        // 2: configs are normalized and canonicalized before hashing, so old caches are keyed by
+        // hashes the runtime no longer computes.
+        constexpr u64 STRUCT_VERSION = 2;
 
         using T = FSConfig;
         return Common::HashCombine(STRUCT_VERSION,

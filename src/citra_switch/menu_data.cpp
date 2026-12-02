@@ -158,7 +158,7 @@ bool TryLoad(const std::string& path, const std::string& fallback_title, GameEnt
     }
 
     std::vector<u8> smdh_buffer;
-    const Loader::ResultStatus icon_result = loader->ReadIcon(smdh_buffer);
+    const Loader::ResultStatus icon_result = loader->ReadIcon(smdh_buffer, true);
     if (icon_result == Loader::ResultStatus::ErrorEncrypted) {
         entry.encrypted = true;
     } else if (icon_result == Loader::ResultStatus::Success &&

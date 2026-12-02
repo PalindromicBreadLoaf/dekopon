@@ -1,6 +1,6 @@
 // Copyright 2017 Citra Emulator Project
 // Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Refer to the misc/licenses/gplv2.txt file included.
 
 #include <algorithm>
 #include <array>
@@ -122,53 +122,6 @@ union ETC1Tile {
 Common::Vec3<u8> SampleETC1Subtile(u64 value, unsigned int x, unsigned int y) {
     ETC1Tile tile{value};
     return tile.GetRGB(x, y);
-}
-
-void DecodeETC1Subtile(u64 value, std::span<u32, 16> texels) {
-    const ETC1Tile tile{value};
-
-    std::array<Common::Vec3<int>, 2> base;
-    if (tile.differential_mode) {
-        const Common::Vec3<int> first{static_cast<int>(tile.differential.r),
-                                      static_cast<int>(tile.differential.g),
-                                      static_cast<int>(tile.differential.b)};
-        const Common::Vec3<int> second{first.r() + static_cast<int>(tile.differential.dr),
-                                       first.g() + static_cast<int>(tile.differential.dg),
-                                       first.b() + static_cast<int>(tile.differential.db)};
-        for (std::size_t half = 0; half < 2; ++half) {
-            const Common::Vec3<int>& rgb = half == 0 ? first : second;
-            for (std::size_t i = 0; i < 3; ++i) {
-                base[half][i] = Common::Color::Convert5To8(static_cast<u8>(rgb[i]));
-            }
-        }
-    } else {
-        base[0] = {Common::Color::Convert4To8(static_cast<u8>(tile.separate.r1)),
-                   Common::Color::Convert4To8(static_cast<u8>(tile.separate.g1)),
-                   Common::Color::Convert4To8(static_cast<u8>(tile.separate.b1))};
-        base[1] = {Common::Color::Convert4To8(static_cast<u8>(tile.separate.r2)),
-                   Common::Color::Convert4To8(static_cast<u8>(tile.separate.g2)),
-                   Common::Color::Convert4To8(static_cast<u8>(tile.separate.b2))};
-    }
-
-    std::array<std::array<u32, 4>, 2> palette;
-    for (std::size_t half = 0; half < 2; ++half) {
-        const auto& modifiers = etc1_modifier_table[half == 0 ? tile.table_index_1.Value()
-                                                              : tile.table_index_2.Value()];
-        for (std::size_t entry = 0; entry < 4; ++entry) {
-            const int modifier = (entry & 2) ? -modifiers[entry & 1] : modifiers[entry & 1];
-            const u32 r = static_cast<u32>(std::clamp(base[half].r() + modifier, 0, 255));
-            const u32 g = static_cast<u32>(std::clamp(base[half].g() + modifier, 0, 255));
-            const u32 b = static_cast<u32>(std::clamp(base[half].b() + modifier, 0, 255));
-            palette[half][entry] = r | (g << 8) | (b << 16) | 0xFF000000u;
-        }
-    }
-
-    const bool flip = tile.flip;
-    for (u32 texel = 0; texel < 16; ++texel) {
-        const u32 half_coord = flip ? (texel & 3) : (texel >> 2);
-        const u32 entry = ((value >> (16 + texel)) & 1) << 1 | ((value >> texel) & 1);
-        texels[texel] = palette[half_coord >> 1][entry];
-    }
 }
 
 } // namespace Pica::Texture

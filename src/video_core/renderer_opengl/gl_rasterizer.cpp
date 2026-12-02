@@ -1,6 +1,6 @@
 // Copyright 2022-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #include "common/alignment.h"
 #include "common/assert.h"
@@ -164,6 +164,10 @@ RasterizerOpenGL::RasterizerOpenGL(Memory::MemorySystem& memory, Pica::PicaCore&
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, index_buffer.GetHandle());
 
     glEnable(GL_BLEND);
+
+    glEnable(GL_MULTISAMPLE);
+    glEnable(GL_SAMPLE_SHADING);
+    glMinSampleShading(1.0f);
 }
 
 RasterizerOpenGL::~RasterizerOpenGL() = default;
@@ -581,6 +585,11 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
         return true;
     }
 
+    const auto draw_rect = fb_helper.DrawRect();
+    if (draw_rect.GetArea() == 0) {
+        return true;
+    }
+
     // Bind the framebuffer surfaces
     if (shadow_rendering) {
         state.image_shadow_buffer = framebuffer->Attachment(SurfaceType::Color);
@@ -588,22 +597,6 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
         state.image_shadow_buffer = res_cache.GetSurface(VideoCore::NULL_SURFACE_ID).Handle();
     }
     state.draw.draw_framebuffer = framebuffer->Handle();
-
-    // Sync the viewport
-    const auto viewport = fb_helper.Viewport();
-    state.viewport.x = static_cast<GLint>(viewport.x);
-    state.viewport.y = static_cast<GLint>(viewport.y);
-    state.viewport.width = static_cast<GLsizei>(viewport.width);
-    state.viewport.height = static_cast<GLsizei>(viewport.height);
-
-    // Viewport can have negative offsets or larger dimensions than our framebuffer sub-rect.
-    // Enable scissor test to prevent drawing outside of the framebuffer region
-    const auto draw_rect = fb_helper.DrawRect();
-    state.scissor.enabled = true;
-    state.scissor.x = draw_rect.left;
-    state.scissor.y = draw_rect.bottom;
-    state.scissor.width = draw_rect.GetWidth();
-    state.scissor.height = draw_rect.GetHeight();
 
     // Update scissor uniforms
     const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
@@ -631,11 +624,30 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
     // Sync the uniform data
     UploadUniforms(accelerate);
 
-    // Draw the vertex batch
+    // Draw the vertex batch once for every wrap of the viewport
     bool succeeded = true;
-    if (accelerate) {
-        succeeded = AccelerateDrawBatchInternal(is_indexed);
-    } else {
+    for (const auto& [viewport, rect] : fb_helper.Placements()) {
+        state.viewport.x = static_cast<GLint>(viewport.x);
+        state.viewport.y = static_cast<GLint>(viewport.y);
+        state.viewport.width = static_cast<GLsizei>(viewport.width);
+        state.viewport.height = static_cast<GLsizei>(viewport.height);
+
+        // Viewport can have negative offsets or larger dimensions than our framebuffer sub-rect.
+        // Enable scissor test to prevent drawing outside of the framebuffer region
+        state.scissor.enabled = true;
+        state.scissor.x = rect.left;
+        state.scissor.y = rect.bottom;
+        state.scissor.width = rect.GetWidth();
+        state.scissor.height = rect.GetHeight();
+
+        if (accelerate) {
+            succeeded = AccelerateDrawBatchInternal(is_indexed);
+            if (!succeeded) {
+                break;
+            }
+            continue;
+        }
+
         state.draw.vertex_array = sw_vao.handle;
         state.draw.vertex_buffer = vertex_buffer.GetHandle();
         curr_shader_manager->UseTrivialVertexShader();
@@ -655,6 +667,22 @@ bool RasterizerOpenGL::Draw(bool accelerate, bool is_indexed) {
 
             glDrawArrays(GL_TRIANGLES, static_cast<GLint>(offset / sizeof(HardwareVertex)),
                          static_cast<GLsizei>(vertices));
+        }
+    }
+
+    // Resolve after drawing, slow initial approach to ensure the MSAA and non-MSAA buffers are
+    // always in sync
+    if (framebuffer->color_id != VideoCore::SurfaceId{}) {
+        Surface& color_surface = res_cache.GetSurface(framebuffer->color_id);
+        if (color_surface.GetSampleCount() > 1) {
+            runtime.ResolveTexture(color_surface, framebuffer->color_level);
+        }
+    }
+
+    if (framebuffer->depth_id != VideoCore::SurfaceId{}) {
+        Surface& depth_surface = res_cache.GetSurface(framebuffer->depth_id);
+        if (depth_surface.GetSampleCount() > 1) {
+            runtime.ResolveTexture(depth_surface, framebuffer->depth_level);
         }
     }
 
@@ -841,6 +869,36 @@ void RasterizerOpenGL::ClearAll(bool flush) {
     res_cache.ClearAll(flush);
 }
 
+#ifdef ENABLE_SURFACE_VIEWER
+void RasterizerOpenGL::SetSurfaceDebugTracking(bool enabled) {
+    res_cache.SetDebugTracking(enabled);
+}
+
+std::optional<VideoCore::SurfaceCacheDebugInfo> RasterizerOpenGL::GetSurfaceDebugInfo() {
+    return res_cache.GetDebugInfo();
+}
+
+VideoCore::SurfaceDebugImage RasterizerOpenGL::ReadSurfaceForDebug(
+    u32 index, const VideoCore::SurfaceParams& params, u32 level, bool upscaled) {
+    return res_cache.ReadSurfaceForDebug(index, params, level, upscaled);
+}
+
+VideoCore::SurfaceDebugResult RasterizerOpenGL::ImportSurfaceForDebug(
+    u32 index, const VideoCore::SurfaceParams& params, const std::string& path, bool upscaled) {
+    return res_cache.ImportSurfaceForDebug(index, params, path, upscaled);
+}
+
+VideoCore::SurfaceDebugResult RasterizerOpenGL::RevertSurfaceImportForDebug(
+    u32 index, const VideoCore::SurfaceParams& params) {
+    return res_cache.RevertSurfaceImportForDebug(index, params);
+}
+
+VideoCore::SurfaceDebugResult RasterizerOpenGL::SaveSurfaceToPackForDebug(
+    u32 index, const VideoCore::SurfaceParams& params, u32 level) {
+    return res_cache.SaveSurfaceToPackForDebug(index, params, level);
+}
+#endif
+
 bool RasterizerOpenGL::AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) {
     return res_cache.AccelerateDisplayTransfer(config);
 }
@@ -875,6 +933,7 @@ bool RasterizerOpenGL::AccelerateDisplay(const Pica::FramebufferConfig& config,
     if (!src_surface_id) {
         return false;
     }
+    res_cache.MarkDebugUsage(src_surface_id, VideoCore::SurfaceUsageBits::Display);
 
     const DebugScope scope{runtime,
                            Common::Vec4f{0.f, 1.f, 1.f, 1.f},
@@ -992,7 +1051,7 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
     }
 
     // Sync the proctex lut
-    if (pica.proctex.lut_dirty) {
+    if (pica.proctex.color_lut_dirty) {
         Common::Vec4f* new_data = reinterpret_cast<Common::Vec4f*>(buffer + bytes_used);
         for (u32 i = 0; i < pica.proctex.color_table.size(); i++) {
             new_data[i] = pica.proctex.color_table[i].ToVector() / 255.0f;
@@ -1004,7 +1063,7 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
     }
 
     // Sync the proctex difference lut
-    if (pica.proctex.diff_lut_dirty) {
+    if (pica.proctex.color_diff_lut_dirty) {
         Common::Vec4f* new_data = reinterpret_cast<Common::Vec4f*>(buffer + bytes_used);
         for (u32 i = 0; i < pica.proctex.color_diff_table.size(); i++) {
             new_data[i] = pica.proctex.color_diff_table[i].ToVector() / 255.0f;
@@ -1021,7 +1080,8 @@ void RasterizerOpenGL::SyncAndUploadLUTs() {
 }
 
 void RasterizerOpenGL::UploadUniforms(bool accelerate_draw) {
-    // glBindBufferRange also changes the generic buffer binding point, so we sync the state first.
+    // glBindBufferRange also changes the generic buffer binding point, so we sync the state
+    // first.
     state.draw.uniform_buffer = uniform_buffer.GetHandle();
     state.Apply();
 

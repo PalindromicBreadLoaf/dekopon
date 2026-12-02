@@ -8,7 +8,7 @@
 
 <b>Dekopon</b> is an open-source 3DS emulator for the Nintendo Switch based on Azahar.
 
-The Azahar base currently in use is Azahar 2126.1.1
+The Azahar base currently in use is Azahar master as of 2026-12-02 (post-2127.1)
 
 Many many thanks to the Azahar team for creating such an amazing project in the first place!
 

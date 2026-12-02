@@ -62,6 +62,13 @@ public:
     u64 GetResourceFreeTick() {
         return scheduler->CompletedTick() + 1;
     }
+    u64 GetResourceRecycleTick() {
+        return GetResourceFreeTick();
+    }
+
+    bool SupportsCustomFormat(VideoCore::CustomPixelFormat) const {
+        return false;
+    }
 
     /// Submits and waits for any pending GPU work.
     void Finish();
@@ -204,7 +211,8 @@ public:
                   const VideoCore::StagingData& staging);
 
     /// Scales up the surface to match the new resolution scale.
-    void ScaleUp(u32 new_scale);
+    /// Deko3D has no MSAA path; the sample count is ignored.
+    void ScaleUp(u32 new_scale, u8 new_sample_count);
 
     /// Returns the bpp of the internal surface format.
     u32 GetInternalBytesPerPixel() const;

@@ -1,6 +1,6 @@
-// Copyright 2018 Citra Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Copyright 2018-2026 Citra Emulator Project / Azahar Emulator Project
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #pragma once
 
@@ -56,8 +56,8 @@ constexpr char SWKBD_BUTTON_FORGOT[] = "I Forgot";
 /// Configuration thats relevent to frontend implementation of applets. Anything missing that we
 /// later learn is needed can be added here and filled in by the backend HLE applet
 struct KeyboardConfig {
+    KeyboardType type = KeyboardType::Normal;
     ButtonConfig button_config;
-    KeyboardType type;          /// The keyboard layout the application asked for
     PasswordMode password_mode; /// Whether the frontend should conceal typed characters
     AcceptedInput accept_mode;  /// What kinds of input are accepted (blank/empty/fixed width)
     bool multiline_mode;        /// True if the keyboard accepts multiple lines of input

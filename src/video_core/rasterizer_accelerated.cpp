@@ -1,7 +1,8 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
+#include <cstring>
 #include "common/alignment.h"
 #include "common/math_util.h"
 #include "common/microprofile.h"
@@ -165,6 +166,15 @@ u32 RasterizerAccelerated::VertexInputSize(u32 vertex_num, u32 stride_alignment)
     return vs_input_size;
 }
 
+#ifdef ENABLE_FREECAM
+void RasterizerAccelerated::SetFreeCam(const std::array<f32, 16>& matrix, bool skip_2d) {
+    static_assert(sizeof(vs_data.freecam_matrix) == sizeof(matrix));
+    std::memcpy(vs_data.freecam_matrix.data(), matrix.data(), sizeof(matrix));
+    vs_data.freecam_skip_2d = skip_2d ? 1u : 0u;
+    vs_data_dirty = true;
+}
+#endif
+
 void RasterizerAccelerated::SyncDrawUniforms() {
     auto& dirty = pica.dirty_regs;
 
@@ -172,7 +182,7 @@ void RasterizerAccelerated::SyncDrawUniforms() {
     // that we don't depend on. So avoid the dirty table and check manually
     const bool is_flipped = regs.framebuffer.framebuffer.IsFlipped();
     const bool prev_flipped = std::exchange(vs_data.flip_viewport, is_flipped);
-    vs_data_dirty = is_flipped != prev_flipped;
+    vs_data_dirty |= is_flipped != prev_flipped;
 
     // Sync clip plane uniforms
     if (dirty.CheckClipping()) {
@@ -222,6 +232,39 @@ void RasterizerAccelerated::SyncDrawUniforms() {
     // Sync global lighting uniforms
     if (dirty.CheckLightingAmbient()) {
         fs_data.lighting_global_ambient = LightColor(regs.lighting.global_ambient);
+        fs_data_dirty = true;
+    }
+
+    // Sync lighting LUT scale uniforms
+    if (dirty.CheckLightingLutScale()) {
+        const auto& lut_scale = regs.lighting.lut_scale;
+        const auto scale = [&](auto value) { return lut_scale.GetScale(value); };
+        fs_data.lighting_lut_scale[0] = {scale(lut_scale.d0), scale(lut_scale.d1),
+                                         scale(lut_scale.sp), scale(lut_scale.fr)};
+        fs_data.lighting_lut_scale[1] = {scale(lut_scale.rr), scale(lut_scale.rg),
+                                         scale(lut_scale.rb), 1.0f};
+        fs_data_dirty = true;
+    }
+
+    // Sync texenv multiplier uniforms
+    if (dirty.CheckTevScale()) {
+        const auto tev_stages = regs.texturing.GetTevStages();
+        for (std::size_t index = 0; index < tev_stages.size(); ++index) {
+            auto& scale = fs_data.tev_scale[index / 2];
+            scale[(index % 2) * 2] = static_cast<f32>(tev_stages[index].GetColorMultiplier());
+            scale[(index % 2) * 2 + 1] = static_cast<f32>(tev_stages[index].GetAlphaMultiplier());
+        }
+        fs_data_dirty = true;
+    }
+
+    // Sync the attenuation enables
+    if (dirty.CheckLightingConfig()) {
+        for (u32 light_index = 0; light_index < 8; light_index++) {
+            fs_data.light_src[light_index].dist_atten_enable =
+                !regs.lighting.IsDistAttenDisabled(light_index);
+            fs_data.light_src[light_index].spot_atten_enable =
+                !regs.lighting.IsSpotAttenDisabled(light_index);
+        }
         fs_data_dirty = true;
     }
 

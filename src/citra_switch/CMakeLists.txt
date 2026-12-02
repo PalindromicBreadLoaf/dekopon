@@ -14,6 +14,7 @@ add_executable(citra_switch
     applets/swkbd.h
     applets/swkbd_horizon.cpp
     applets/swkbd_horizon.h
+    battery_state.cpp
     camera/image_decode.cpp
     camera/image_decode.h
     camera/still_image_camera.cpp

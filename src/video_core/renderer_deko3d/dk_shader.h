@@ -36,11 +36,9 @@ struct FSConfigUniformData {
     alignas(16) std::array<Common::Vec4u, 2> light;
     // 7 packed LutConfig.raw words (d0, d1, sp, fr, rr, rg, rb)
     alignas(16) std::array<Common::Vec4u, 2> lut_raw;
-    // Matching 7 LUT scales
-    alignas(16) std::array<Common::Vec4f, 2> lut_scale;
 };
 
-static_assert(sizeof(FSConfigUniformData) == 240,
+static_assert(sizeof(FSConfigUniformData) == 208,
               "FSConfigUniformData does not match the fs_config block in ubershader_fsh.glsl");
 
 /// Packs a PICA fragment configuration into the fs_config block.

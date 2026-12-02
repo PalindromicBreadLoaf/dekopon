@@ -1,6 +1,6 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #pragma once
 
@@ -104,6 +104,7 @@ private:
     void ConfigureRenderPipeline();
     std::array<bool, 3> GetPresentedScreens() const;
     void PrepareRendertarget();
+    void LimitFramesAheadOfGpu() override;
     void RenderScreenshot();
     void RenderScreenshotWithStagingCopy();
     bool TryRenderScreenshotWithHostMemory();
@@ -209,6 +210,7 @@ private:
     bool isSecondaryWindow = false;
     bool secondaryWindowEnabled = false;
     bool screenRendered = false;
+    u64 previous_game_frame_tick{};
 };
 
 } // namespace Vulkan

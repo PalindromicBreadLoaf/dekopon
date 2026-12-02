@@ -1,6 +1,6 @@
 // Copyright 2017-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #include <algorithm>
 #include <chrono>
@@ -101,6 +101,7 @@ void PerfStats::EndSystemFrame() {
             std::chrono::duration<double, std::milli>(frame_time).count();
     }
     accumulated_frametime += frame_time;
+    last_system_frame_time = frame_time;
     system_frames += 1;
 
     // TODO: Track previous frame times in a less stupid way. -OS
@@ -114,6 +115,7 @@ void PerfStats::EndGameFrame() {
     std::scoped_lock lock{object_mutex};
 
     game_frames += 1;
+    total_game_frames += 1;
     PerfStats::game_frames_updated = true;
     Common::Profiling::MarkFrame();
 }
@@ -128,6 +130,16 @@ double PerfStats::GetMeanFrametime() const {
     const double sum = std::accumulate(perf_history.begin() + IgnoreFrames,
                                        perf_history.begin() + current_index, 0.0);
     return sum / static_cast<double>(current_index - IgnoreFrames);
+}
+
+PerfStats::Clock::duration PerfStats::GetLastSystemFrameTime() const {
+    std::scoped_lock lock{object_mutex};
+    return last_system_frame_time;
+}
+
+u64 PerfStats::GetGameFrameCount() const {
+    std::scoped_lock lock{object_mutex};
+    return total_game_frames;
 }
 
 PerfStats::Results PerfStats::GetAndResetStats(microseconds current_system_time_us) {
@@ -212,19 +224,39 @@ double PerfStats::GetStableFrameTimeScale() const {
     return stable_previous_frame_length / FRAME_LENGTH;
 }
 
+void FrameLimiter::WaitForFrameAdvance() {
+    waiting_for_frame_advance = true;
+    if (wait_callback) {
+        // Let the callback wait in short steps, checking for the frame advance in between
+        constexpr auto check_interval = std::chrono::milliseconds(2);
+        while (!frame_advance_event.IsSet()) {
+            wait_callback(std::chrono::steady_clock::now() + check_interval);
+        }
+    }
+    frame_advance_event.Wait();
+    frame_advance_event.Reset();
+    waiting_for_frame_advance = false;
+}
+
+bool FrameLimiter::IsWaitingForFrameAdvance() const {
+    return waiting_for_frame_advance;
+}
+
+void FrameLimiter::SetWaitCallback(WaitCallback callback) {
+    wait_callback = std::move(callback);
+}
+
 void FrameLimiter::WaitOnce() {
     if (frame_advancing_enabled) {
         // Frame advancing is enabled: wait on event instead of doing framelimiting
-        frame_advance_event.Wait();
-        frame_advance_event.Reset();
+        WaitForFrameAdvance();
     }
 }
 
 void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
     if (frame_advancing_enabled) {
         // Frame advancing is enabled: wait on event instead of doing framelimiting
-        frame_advance_event.Wait();
-        frame_advance_event.Reset();
+        WaitForFrameAdvance();
         return;
     }
 
@@ -258,7 +290,11 @@ void FrameLimiter::DoFrameLimiting(microseconds current_system_time_us) {
         }
         auto now_after_sleep = Clock::now();
 #else
-        std::this_thread::sleep_for(frame_limiting_delta_err);
+        if (wait_callback) {
+            wait_callback(std::chrono::steady_clock::now() + frame_limiting_delta_err);
+        } else {
+            std::this_thread::sleep_for(frame_limiting_delta_err);
+        }
         auto now_after_sleep = Clock::now();
 #endif
         frame_limiting_delta_err -= duration_cast<microseconds>(now_after_sleep - now);

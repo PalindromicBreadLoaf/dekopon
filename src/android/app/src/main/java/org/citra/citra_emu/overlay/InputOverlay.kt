@@ -1,6 +1,6 @@
 // Copyright 2023-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 package org.citra.citra_emu.overlay
 
@@ -13,8 +13,11 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.graphics.drawable.VectorDrawable
+import android.os.Build
 import android.util.AttributeSet
 import android.util.DisplayMetrics
+import android.view.DisplayCutout
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
@@ -27,8 +30,9 @@ import kotlin.math.min
 import org.citra.citra_emu.CitraApplication
 import org.citra.citra_emu.NativeLibrary
 import org.citra.citra_emu.R
-import org.citra.citra_emu.features.hotkeys.Hotkey
+import org.citra.citra_emu.features.input.Hotkey
 import org.citra.citra_emu.features.settings.model.BooleanSetting
+import org.citra.citra_emu.features.settings.model.CitraSettings
 import org.citra.citra_emu.utils.ComboHelper
 import org.citra.citra_emu.utils.EmulationMenuSettings
 import org.citra.citra_emu.utils.TurboHelper
@@ -50,7 +54,6 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
     private var buttonBeingConfigured: InputOverlayDrawableButton? = null
     private var dpadBeingConfigured: InputOverlayDrawableDpad? = null
     private var joystickBeingConfigured: InputOverlayDrawableJoystick? = null
-    private val settingsViewModel = NativeLibrary.sEmulationActivity.get()!!.settingsViewModel
 
     // Stores the ID of the pointer that interacted with the 3DS touchscreen.
     private var touchscreenPointerId = -1
@@ -74,6 +77,12 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
 
         // Request focus for the overlay so it has priority on presses.
         requestFocus()
+
+        // Deliver controller axis events as they arrive instead of batching them to the next
+        // frame.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK)
+        }
     }
 
     override fun draw(canvas: Canvas) {
@@ -86,9 +95,15 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
     private fun swapScreen() {
         val isEnabled = !EmulationMenuSettings.swapScreens
         EmulationMenuSettings.swapScreens = isEnabled
+        val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display.rotation
+        } else {
+            @Suppress("DEPRECATION")
+            (context as Activity).windowManager.defaultDisplay.rotation
+        }
         NativeLibrary.swapScreens(
             isEnabled,
-            (context as Activity).windowManager.defaultDisplay.rotation
+            displayRotation
         )
     }
 
@@ -101,6 +116,12 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
     override fun onTouch(v: View, event: MotionEvent): Boolean {
         if (isInEditMode) {
             return onTouchWhileEditing(event)
+        }
+
+        // Deliver the touch events as they arrive instead of batching them to the next
+        // frame.
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            requestUnbufferedDispatch(event)
         }
 
         val motionEvent = event.action and MotionEvent.ACTION_MASK
@@ -125,7 +146,7 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
             var xPosition = event.getX(pointerIndex).toInt()
             var yPosition = event.getY(pointerIndex).toInt()
 
-            if (BooleanSetting.EXPAND_TO_CUTOUT_AREA.boolean) {
+            if (CitraSettings.activeSettings.get(BooleanSetting.EXPAND_TO_CUTOUT_AREA)) {
                 val cutout = ViewCompat.getRootWindowInsets(this)?.displayCutout
                 val marginsX = (cutout?.safeInsetLeft?.plus(cutout.safeInsetRight)) ?: 0
                 val marginsY = (cutout?.safeInsetTop?.plus(cutout.safeInsetBottom)) ?: 0
@@ -187,7 +208,7 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
                         continue
                     }
                     anyOverlayStateChanged = true
-
+                    // TODO - switch these to using standard hotkey buttons instead of nativelibrary buttons
                     if (button.id == NativeLibrary.ButtonType.BUTTON_SWAP &&
                         button.status == NativeLibrary.ButtonState.PRESSED
                     ) {
@@ -689,14 +710,35 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
 
     private fun defaultOverlayLandscape() {
         // Get screen size
-        val display = (context as Activity).windowManager.defaultDisplay
-        val outMetrics = DisplayMetrics()
-        display.getMetrics(outMetrics)
-        val cutout = ViewCompat.getRootWindowInsets(this)?.displayCutout
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display
+        } else {
+            @Suppress("DEPRECATION")
+            (context as Activity).windowManager.defaultDisplay
+        }
+        var displayWidth: Float
+        var displayHeight: Float
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val displayMetrics = (context as Activity).windowManager.maximumWindowMetrics.bounds
+            displayWidth = displayMetrics.width().toFloat()
+            displayHeight = displayMetrics.height().toFloat()
+        } else {
+            val displayMetrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getMetrics(displayMetrics)
+            displayWidth = displayMetrics.widthPixels.toFloat()
+            displayHeight = displayMetrics.heightPixels.toFloat()
+        }
+        val cutout: DisplayCutout? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display.cutout
+        } else {
+            @Suppress("DEPRECATION")
+            (context as Activity).windowManager.defaultDisplay.cutout
+        }
         val marginsX = (cutout?.safeInsetLeft?.plus(cutout.safeInsetRight)) ?: 0
         val marginsY = (cutout?.safeInsetTop?.plus(cutout.safeInsetBottom)) ?: 0
-        var maxX = outMetrics.widthPixels.toFloat() - marginsX
-        var maxY = outMetrics.heightPixels.toFloat() - marginsY
+        var maxX = displayWidth - marginsX
+        var maxY = displayHeight - marginsY
         // Height and width changes depending on orientation. Use the larger value for height.
         if (maxY > maxX) {
             val tmp = maxX
@@ -848,14 +890,35 @@ class InputOverlay(context: Context?, attrs: AttributeSet?) :
 
     private fun defaultOverlayPortrait() {
         // Get screen size
-        val display = (context as Activity).windowManager.defaultDisplay
-        val outMetrics = DisplayMetrics()
-        display.getMetrics(outMetrics)
-        val cutout = ViewCompat.getRootWindowInsets(this)?.displayCutout
+        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display
+        } else {
+            @Suppress("DEPRECATION")
+            (context as Activity).windowManager.defaultDisplay
+        }
+        var displayWidth: Float
+        var displayHeight: Float
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val displayMetrics = (context as Activity).windowManager.maximumWindowMetrics.bounds
+            displayWidth = displayMetrics.width().toFloat()
+            displayHeight = displayMetrics.height().toFloat()
+        } else {
+            val displayMetrics = DisplayMetrics()
+            @Suppress("DEPRECATION")
+            display.getMetrics(displayMetrics)
+            displayWidth = displayMetrics.widthPixels.toFloat()
+            displayHeight = displayMetrics.heightPixels.toFloat()
+        }
+        val cutout: DisplayCutout? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            context.display.cutout
+        } else {
+            @Suppress("DEPRECATION")
+            (context as Activity).windowManager.defaultDisplay.cutout
+        }
         val marginsX = (cutout?.safeInsetLeft?.plus(cutout.safeInsetRight)) ?: 0
         val marginsY = (cutout?.safeInsetTop?.plus(cutout.safeInsetBottom)) ?: 0
-        var maxX = outMetrics.widthPixels.toFloat() - marginsX
-        var maxY = outMetrics.heightPixels.toFloat() - marginsY
+        var maxX = displayWidth - marginsX
+        var maxY = displayHeight - marginsY
         // Height and width changes depending on orientation. Use the larger value for height.
         if (maxY < maxX) {
             val tmp = maxX

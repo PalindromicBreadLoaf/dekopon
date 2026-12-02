@@ -1,6 +1,6 @@
 // Copyright 2022-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 // Originally MIT-licensed code from The Pixellizer Group
 
@@ -40,7 +40,7 @@ SERVICE_CONSTRUCT_IMPL(Service::PLGLDR::PLG_LDR)
 
 namespace Service::PLGLDR {
 
-static const Kernel::CoreVersion plgldr_version = Kernel::CoreVersion(1, 0, 2);
+static const Kernel::CoreVersion plgldr_version = Kernel::CoreVersion(1, 0, 3);
 
 PLG_LDR::PLG_LDR(Core::System& system_) : ServiceFramework{"plg:ldr", 1}, system(system_) {
     static const FunctionInfo functions[] = {
@@ -102,17 +102,6 @@ void PLG_LDR::OnProcessRun(Kernel::Process& process, Kernel::KernelSystem& kerne
         (static_cast<u32>(process.codeset->program_id >> 32) & TITLE_ID_APP_MASK) !=
             TITLE_ID_APP_VALUE) {
         return;
-    }
-    {
-        // Same check as original plugin loader, plugins are not supported in homebrew apps
-        u32 value1, value2;
-        kernel.memory.ReadBlock(process, process.codeset->CodeSegment().addr, &value1, 4);
-        kernel.memory.ReadBlock(process, process.codeset->CodeSegment().addr + 32, &value2, 4);
-        // Check for "B #0x20" and "MOV R4, LR" instructions
-        bool is_homebrew = u32_le(value1) == 0xEA000006 && u32_le(value2) == 0xE1A0400E;
-        if (is_homebrew) {
-            return;
-        }
     }
     FileSys::Plugin3GXLoader plugin_loader;
     const auto low_title_Id = plgldr_context.user_load_parameters.low_title_Id;
@@ -288,11 +277,7 @@ void PLG_LDR::GetArbiter(Kernel::HLERequestContext& ctx) {
     rb.Push(Kernel::ResultNotImplemented);
 }
 
-void PLG_LDR::GetPluginPath(Kernel::HLERequestContext& ctx) {
-    IPC::RequestParser rp(ctx);
-    auto path = rp.PopMappedBuffer();
-
-    // Same behaviour as strncpy
+std::string PLG_LDR::GetPluginSDMCPath() const {
     std::string root_sd = FileUtil::GetUserPath(FileUtil::UserPath::SDMCDir);
     std::string plugin_path = plgldr_context.plugin_path;
     auto it = plugin_path.find(root_sd);
@@ -302,7 +287,14 @@ void PLG_LDR::GetPluginPath(Kernel::HLERequestContext& ctx) {
     std::replace(plugin_path.begin(), plugin_path.end(), '\\', '/');
     if (plugin_path.empty() || plugin_path[0] != '/')
         plugin_path = "/" + plugin_path;
+    return plugin_path;
+}
 
+void PLG_LDR::GetPluginPath(Kernel::HLERequestContext& ctx) {
+    IPC::RequestParser rp(ctx);
+    auto path = rp.PopMappedBuffer();
+
+    const std::string plugin_path = GetPluginSDMCPath();
     path.Write(plugin_path.c_str(), 0, std::min(path.GetSize(), plugin_path.length() + 1));
 
     IPC::RequestBuilder rb = rp.MakeBuilder(1, 2);

@@ -1,10 +1,11 @@
 // Copyright 2016-2026 Citra Emulator Project / Azahar Emulator Project
-// Licensed under GPLv2 or any later version
-// Refer to the license.txt file included.
+// Licensed under GPLv3 or any later version
+// Refer to the LICENSE.txt file included.
 
 #include <memory>
 #include <QtGlobal>
 #include "audio_core/input_details.h"
+#include "audio_core/lle/lle.h"
 #include "audio_core/sink.h"
 #include "audio_core/sink_details.h"
 #include "citra_qt/configuration/configuration_shared.h"
@@ -28,6 +29,7 @@ ConfigureAudio::ConfigureAudio(bool is_powered_on, QWidget* parent)
     }
 
     ui->emulation_combo_box->setEnabled(!is_powered_on);
+    ui->toggle_dsp_lle_jit->setVisible(AudioCore::DspLle::IsJitSupported());
 
     connect(ui->volume_slider, &QSlider::valueChanged, this,
             &ConfigureAudio::SetVolumeIndicatorText);
@@ -40,6 +42,9 @@ ConfigureAudio::ConfigureAudio(bool is_powered_on, QWidget* parent)
     }
 
     ui->volume_label->setVisible(Settings::IsConfiguringGlobal());
+#ifndef _WIN32
+    ui->bypass_audio_effects->setVisible(false);
+#endif
     ui->volume_combo_box->setVisible(!Settings::IsConfiguringGlobal());
 
     SetupPerGameUI();
@@ -65,6 +70,8 @@ void ConfigureAudio::SetConfiguration() {
     SetOutputDeviceFromDeviceID();
     SetInputDeviceFromDeviceID();
 
+    ui->bypass_audio_effects->setChecked(Settings::values.bypass_audio_effects.GetValue());
+    ui->toggle_dsp_lle_jit->setChecked(Settings::values.enable_dsp_lle_jit.GetValue());
     ui->toggle_audio_stretching->setChecked(Settings::values.enable_audio_stretching.GetValue());
     ui->toggle_realtime_audio->setChecked(Settings::values.enable_realtime_audio.GetValue());
     ui->simulate_headphones_plugged->setChecked(
@@ -164,9 +171,12 @@ void ConfigureAudio::SetHleFeaturesEnabled() {
 
     ui->toggle_audio_stretching->setEnabled(is_hle);
     ui->toggle_realtime_audio->setEnabled(is_hle);
+    ui->toggle_dsp_lle_jit->setEnabled(!is_hle && ui->emulation_combo_box->isEnabled());
 }
 
 void ConfigureAudio::ApplyConfiguration() {
+    ConfigurationShared::ApplyPerGameSetting(&Settings::values.enable_dsp_lle_jit,
+                                             ui->toggle_dsp_lle_jit, dsp_lle_jit);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.enable_audio_stretching,
                                              ui->toggle_audio_stretching, audio_stretching);
     ConfigurationShared::ApplyPerGameSetting(&Settings::values.enable_realtime_audio,
@@ -185,6 +195,7 @@ void ConfigureAudio::ApplyConfiguration() {
         Settings::values.output_type =
             static_cast<AudioCore::SinkType>(ui->output_type_combo_box->currentData().toUInt());
         Settings::values.output_device = ui->output_device_combo_box->currentText().toStdString();
+        Settings::values.bypass_audio_effects = ui->bypass_audio_effects->isChecked();
         Settings::values.input_type =
             static_cast<AudioCore::InputType>(ui->input_type_combo_box->currentData().toUInt());
         Settings::values.input_device = ui->input_device_combo_box->currentText().toStdString();
@@ -198,6 +209,9 @@ void ConfigureAudio::UpdateAudioOutputDevices(int sink_index) {
 
     ui->output_device_combo_box->clear();
     ui->output_device_combo_box->addItem(QString::fromUtf8(AudioCore::auto_device_name));
+
+    // Only cubeb WASAPI backend can bypass the effects. Auto resolves to the first output type.
+    ui->bypass_audio_effects->setEnabled(sink_details.type == AudioCore::SinkType::Cubeb);
 
     for (const auto& device : sink_details.list_devices()) {
         ui->output_device_combo_box->addItem(QString::fromStdString(device));
@@ -237,6 +251,7 @@ void ConfigureAudio::SetupPerGameUI() {
     ui->output_type_label->setVisible(false);
     ui->output_device_combo_box->setVisible(false);
     ui->output_device_label->setVisible(false);
+    ui->bypass_audio_effects->setVisible(false);
     ui->input_type_label->setVisible(false);
     ui->input_type_combo_box->setVisible(false);
     ui->input_device_label->setVisible(false);
@@ -251,6 +266,9 @@ void ConfigureAudio::SetupPerGameUI() {
     ConfigurationShared::SetColoredComboBox(
         ui->emulation_combo_box, ui->widget_emulation,
         static_cast<u32>(Settings::values.audio_emulation.GetValue(true)));
+
+    ConfigurationShared::SetColoredTristate(ui->toggle_dsp_lle_jit,
+                                            Settings::values.enable_dsp_lle_jit, dsp_lle_jit);
 
     ConfigurationShared::SetColoredTristate(
         ui->toggle_audio_stretching, Settings::values.enable_audio_stretching, audio_stretching);
