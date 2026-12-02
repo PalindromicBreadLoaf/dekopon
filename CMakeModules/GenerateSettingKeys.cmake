@@ -70,6 +70,7 @@ foreach(KEY IN ITEMS
     "swap_screen"
     "upright_screen"
     "upright_screen_flipped"
+    "upright_equal_width"
     "secondary_display_layout"
     "large_screen_proportion"
     "screen_gap"

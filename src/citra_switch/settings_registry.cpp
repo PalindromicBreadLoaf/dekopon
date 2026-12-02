@@ -990,6 +990,11 @@ void BuildLayout(std::vector<SettingEntry>& out) {
                           QuickSection::Display},
                          v.screen_gap, 0, 200, 4, " px"));
     t << LargeScreenProportionEntry();
+    t << Relayout(Toggle({"Rotated Stack Equal Width",
+                          "Widens the smaller screen to match the other in the rotated vertical "
+                          "stacks.",
+                          EntryFlag::None, QuickSection::Display},
+                         v.upright_equal_width));
     t.Ini("Switch");
     t << LocalBool("stretch_fullscreen",
                    {"Stretch Fullscreen",

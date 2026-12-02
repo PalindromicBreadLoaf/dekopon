@@ -56,7 +56,10 @@ static Common::Rectangle<T> MaxRectangle(Common::Rectangle<T> bounding_window,
 }
 
 FramebufferLayout DefaultFrameLayout(u32 width, u32 height, bool swapped, bool upright) {
-    return LargeFrameLayout(width, height, swapped, upright, 1.0f,
+    const float scale_factor =
+        upright && Settings::values.upright_equal_width.GetValue() ? (swapped ? 1.25f : 0.8f)
+                                                                  : 1.0f;
+    return LargeFrameLayout(width, height, swapped, upright, scale_factor,
                             Settings::SmallScreenPosition::BelowLarge);
 }
 
