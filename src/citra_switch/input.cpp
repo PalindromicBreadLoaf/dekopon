@@ -245,8 +245,9 @@ void AdvancePointer(const InputState& state, float dt, float stick_x, float stic
     float dfx = 0.0f;
     float dfy = 0.0f;
     if (s_pointer_source.load(std::memory_order_relaxed) != PointerSource::Gyro) {
-        dfx = stick_x * kStickPointerSpeed * dt;
-        dfy = -stick_y * kStickPointerSpeed * dt; // stick up is +y, but the screen's top is frac 0.
+        const float speed = std::sqrt(stick_x * stick_x + stick_y * stick_y) * kStickPointerSpeed;
+        dfx = stick_x * speed * dt;
+        dfy = -stick_y * speed * dt; // stick up is +y, but the screen's top is frac 0.
     } else if (state.motion.active) {
         const float yaw = state.motion.gyro_y;   // vertical rotation
         const float pitch = state.motion.gyro_x; // horizontal rotation
