@@ -12,6 +12,7 @@
 #include <vector>
 #include <fmt/format.h>
 #include <INIReader.h>
+#include <oaknut/horizon_jit.h>
 #include "common/file_util.h"
 #include "common/logging/backend.h"
 #include "common/logging/filter.h"
@@ -344,6 +345,22 @@ void ApplyPreset(SwitchFrontend::SettingsPreset preset) {
 } // namespace
 
 namespace SwitchFrontend {
+
+bool ProbeJitAvailable() {
+    static const bool available = [] {
+#ifdef __SWITCH__
+        const auto probe = oaknut::horizon::JitAllocate(1 << 20);
+        if (probe.handle == nullptr) {
+            return false;
+        }
+        oaknut::horizon::JitFree(probe.handle);
+        return true;
+#else
+        return true;
+#endif
+    }();
+    return available;
+}
 
 int Bootstrap() {
     // Resolve the dekopon directory and create its standard subdirectories.

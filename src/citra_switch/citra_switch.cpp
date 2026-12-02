@@ -371,6 +371,11 @@ int main(int argc, char* argv[]) {
     std::printf("FS & logging up (launch #%d). Logs are located at sdmc:/switch/dekopon/log/\n",
                 launch_count);
 
+    if (!SwitchFrontend::ProbeJitAvailable()) {
+        SwitchFrontend::SetShellNotice(
+            "Applet mode: JIT unavailable. Relaunch dekopon via Album + R.");
+    }
+
     PadState pad;
     hidInitializeTouchScreen();
 

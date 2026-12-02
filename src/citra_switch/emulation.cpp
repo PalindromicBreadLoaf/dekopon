@@ -339,6 +339,14 @@ bool BootRom(const std::string& rom_arg) {
         return false;
     }
 
+#ifdef __SWITCH__
+    if (!ProbeJitAvailable()) {
+        LOG_CRITICAL(Frontend,
+                     "jitCreate failed: dekopon was launched in applet mode.");
+        return false;
+    }
+#endif
+
     LOG_INFO(Frontend, "Booting ROM {}", path);
 
     s_load_ok = false;

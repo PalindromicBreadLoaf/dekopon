@@ -164,6 +164,9 @@ void DestroyWindow();
 // Resolves a ROM and starts it
 bool BootRom(const std::string& rom_arg);
 
+// Jit probe
+bool ProbeJitAvailable();
+
 // True while the emulation thread is running.
 bool IsRunning();
 
