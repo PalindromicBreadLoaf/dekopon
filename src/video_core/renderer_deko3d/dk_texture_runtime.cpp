@@ -100,9 +100,12 @@ DkTileSize PickTileSize(u32 rows) {
 }
 
 DkImageLayout MakeLayout(DkDevice device, const FormatTuple& tuple, u32 width, u32 height,
-                         u32 levels) {
+                         u32 levels, bool cube = false) {
     DkImageLayoutMaker maker;
     dkImageLayoutMakerDefaults(&maker, device);
+    if (cube) {
+        maker.type = DkImageType_Cubemap;
+    }
     maker.flags = tuple.usage_flags | DkImageFlags_CustomTileSize;
     const u32 block_height = BlockHeight(tuple.format);
     maker.tileSize = PickTileSize((height + block_height - 1) / block_height);
@@ -602,7 +605,8 @@ Surface::~Surface() = default;
 
 void Surface::Alloc(std::unique_ptr<DkImage>& out_image, MemoryAllocation& out_alloc, u32 width_,
                     u32 height_, u32 levels_) {
-    const DkImageLayout layout = MakeLayout(runtime->GetDevice(), tuple, width_, height_, levels_);
+    const DkImageLayout layout = MakeLayout(runtime->GetDevice(), tuple, width_, height_, levels_,
+                                            texture_type == VideoCore::TextureType::CubeMap);
     const u32 size = static_cast<u32>(dkImageLayoutGetSize(&layout));
     const u32 alignment = dkImageLayoutGetAlignment(&layout);
 

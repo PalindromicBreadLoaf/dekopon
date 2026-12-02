@@ -122,6 +122,7 @@ private:
     void SyncFixedState();
     /// Resolves texture units against the cache.
     void PrepareTextureUnits();
+    const Surface& GetTextureCube(const Pica::TexturingRegs::FullTextureConfig& texture);
     /// Streams whichever of the vs_pica/vs_data/fs_data blocks changed.
     void UploadUniforms(bool accelerate);
     /// Assigns descriptor slots to the texture units, writing only the ones that changed.

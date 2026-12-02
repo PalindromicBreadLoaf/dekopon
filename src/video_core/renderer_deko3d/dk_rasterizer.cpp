@@ -375,12 +375,32 @@ void RasterizerDeko3D::PrepareTextureUnits() {
             continue;
         }
 
-        const Surface& surface = res_cache.GetTextureSurface(texture);
+        const bool cube = unit == 0 && regs.texturing.texture0.type ==
+                                           Pica::TexturingRegs::TextureConfig::TextureCube;
+        const Surface& surface =
+            cube ? GetTextureCube(texture) : res_cache.GetTextureSurface(texture);
         TextureUnitRefs& refs = texture_units[unit];
         refs.image = surface.Image();
         refs.descriptor = surface.SampleDescriptor();
         refs.sampler = res_cache.GetSampler(texture.config).Descriptor();
     }
+}
+
+const Surface& RasterizerDeko3D::GetTextureCube(
+    const Pica::TexturingRegs::FullTextureConfig& texture) {
+    using CubeFace = Pica::TexturingRegs::CubeFace;
+    const VideoCore::TextureCubeConfig config = {
+        .px = regs.texturing.GetCubePhysicalAddress(CubeFace::PositiveX),
+        .nx = regs.texturing.GetCubePhysicalAddress(CubeFace::NegativeX),
+        .py = regs.texturing.GetCubePhysicalAddress(CubeFace::PositiveY),
+        .ny = regs.texturing.GetCubePhysicalAddress(CubeFace::NegativeY),
+        .pz = regs.texturing.GetCubePhysicalAddress(CubeFace::PositiveZ),
+        .nz = regs.texturing.GetCubePhysicalAddress(CubeFace::NegativeZ),
+        .width = texture.config.width,
+        .levels = texture.config.lod.max_level + 1,
+        .format = texture.format,
+    };
+    return res_cache.GetTextureCube(config);
 }
 
 u32 RasterizerDeko3D::SamplerSlot(const DkSamplerDescriptor& sampler, bool& written) {
@@ -616,11 +636,9 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
 }
 
 bool RasterizerDeko3D::CanSpecialize(const Pica::Shader::FSConfig& config) {
-    // TODO: Cube/shadow tex0 and shadow-buffer rendering need image bindings the rasterizer doesn't wire
-    // up yet.
+    // TODO: Shadow tex0 and shadow-buffer rendering
     const auto texture0_type = config.texture.texture0_type.Value();
-    if (texture0_type == TextureType::TextureCube || texture0_type == TextureType::Shadow2D ||
-        texture0_type == TextureType::ShadowCube) {
+    if (texture0_type == TextureType::Shadow2D || texture0_type == TextureType::ShadowCube) {
         return false;
     }
     return !config.framebuffer.shadow_rendering.Value();
@@ -1221,14 +1239,19 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 2, fs_data_addr,
                               AlignUp(sizeof(fs_data), DK_UNIFORM_BUF_ALIGNMENT));
 
+    const DkResHandle handle0 =
+        dkMakeTextureHandle(unit_bindings[0].image_slot, unit_bindings[0].sampler_slot);
+    const bool tex0_cube = texture_units[0].image != nullptr &&
+                           regs.texturing.texture0.type ==
+                               Pica::TexturingRegs::TextureConfig::TextureCube;
     const std::array<DkResHandle, 7> handles = {
-        dkMakeTextureHandle(unit_bindings[0].image_slot, unit_bindings[0].sampler_slot),
+        handle0,
         dkMakeTextureHandle(unit_bindings[1].image_slot, unit_bindings[1].sampler_slot),
         dkMakeTextureHandle(unit_bindings[2].image_slot, unit_bindings[2].sampler_slot),
         dkMakeTextureHandle(LutLfImageSlot, GenericSampler),
         dkMakeTextureHandle(LutRgImageSlot, GenericSampler),
         dkMakeTextureHandle(LutRgbaImageSlot, GenericSampler),
-        dkMakeTextureHandle(NullCubeImageSlot, GenericSampler),
+        tex0_cube ? handle0 : dkMakeTextureHandle(NullCubeImageSlot, GenericSampler),
     };
     dkCmdBufBindTextures(cb, DkStage_Fragment, 0, handles.data(), handles.size());
 
