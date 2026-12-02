@@ -93,6 +93,10 @@ void RecordSeenVersion(const std::string& version);
 bool IsWhatsNewCardEnabled();
 void SetWhatsNewCardEnabled(bool enabled);
 
+// Whether the library fetches box art.
+bool AreCoverDownloadsEnabled();
+void SetCoverDownloadsEnabled(bool enabled);
+
 // How many times Dekopon has been started.
 int GetLaunchCount();
 

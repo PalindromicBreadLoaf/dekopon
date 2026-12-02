@@ -565,6 +565,13 @@ if (DEKOPON)
     add_subdirectory(libusbhsfs EXCLUDE_FROM_ALL)
 endif()
 
+# borealis draws the launcher with deko3d regardless of game renderer.
+if (DEKOPON)
+    add_subdirectory(borealis EXCLUDE_FROM_ALL)
+    set(BOREALIS_ROMFS_DIR "${BOREALIS_ROMFS_DIR}" PARENT_SCOPE)
+    set(BOREALIS_ROMFS_FILES ${BOREALIS_ROMFS_FILES} PARENT_SCOPE)
+endif()
+
 # NXVK  is consumed as a set of prebuilt static archives rather than an add_subdirectory.
 if (DEKOPON AND ENABLE_VULKAN)
     set(NXVK_ROOT "${CMAKE_SOURCE_DIR}/externals/nxvk" CACHE PATH

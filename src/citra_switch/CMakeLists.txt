@@ -21,10 +21,11 @@ add_executable(citra_switch
     citra_switch.cpp
     config.cpp
     config.h
+    covers.cpp
+    covers.h
     emu_window.cpp
     emu_window.h
     emulation.cpp
-    harfbuzz_stubs.cpp
     # The exception entry stub must be a strong symbol in the executable itself so the linker picks
     # it over libnx's weak __libnx_exception_entry.
     horizon_exception.cpp
@@ -35,19 +36,30 @@ add_executable(citra_switch
     horizon_sys_stubs.cpp
     input.cpp
     input.h
-    menu.cpp
-    menu.h
     menu_data.cpp
     menu_data.h
     overlay_menu.cpp
     overlay_menu.h
-    rail_icons.h
     save_manager.cpp
     save_manager.h
     settings_menu.cpp
     settings_menu.h
     settings_registry.cpp
     settings_registry.h
+    shell/shell.cpp
+    shell/shell.h
+    shell/shell_common.cpp
+    shell/shell_common.h
+    shell/shell_file_picker.cpp
+    shell/shell_file_picker.h
+    shell/shell_library.cpp
+    shell/shell_library.h
+    shell/shell_settings.cpp
+    shell/shell_settings.h
+    shell/shell_tools.cpp
+    shell/shell_tools.h
+    shell/shell_updater.cpp
+    shell/shell_updater.h
     updater.cpp
     updater.h
     usb_storage.cpp
@@ -59,27 +71,26 @@ if (NOT ENABLE_VULKAN)
 endif()
 
 # oaknut_horizon_jit is pulled in transitively via oaknut
-target_link_libraries(citra_switch PRIVATE citra_core citra_common inih usbhsfs)
+target_link_libraries(citra_switch PRIVATE citra_core citra_common inih usbhsfs oaknut borealis)
+
+find_library(DEKO3D_RELEASE_LIBRARY deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
+set(DEKOPON_DEKO3D_LIBRARY "${DEKO3D_RELEASE_LIBRARY}" CACHE FILEPATH
+    "deko3d archive linked into the NRO, e.g. a debug libdeko3dd.a")
+target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
 
 if (ENABLE_LSFG)
     target_link_libraries(citra_switch PRIVATE vulkan-headers)
 endif()
 
-# The launcher draws with a libnx software framebuffer and renders text with FreeType
-find_path(SWITCH_FREETYPE_INCLUDE_DIR ft2build.h PATH_SUFFIXES freetype2 REQUIRED)
-find_library(SWITCH_FREETYPE freetype REQUIRED)
 find_library(SWITCH_PNG png REQUIRED)
-find_library(SWITCH_BZ2 bz2 REQUIRED)
 find_library(SWITCH_ZLIB z REQUIRED)
 find_path(SWITCH_CURL_INCLUDE_DIR curl/curl.h REQUIRED)
 find_library(SWITCH_CURL curl REQUIRED)
-target_include_directories(citra_switch PRIVATE ${SWITCH_FREETYPE_INCLUDE_DIR})
 target_include_directories(citra_switch PRIVATE ${SWITCH_CURL_INCLUDE_DIR})
 target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}")
-# Order matters for the static newlib link: freetype -> png -> bz2 -> z.
+
 target_link_libraries(citra_switch PRIVATE
-    ${SWITCH_FREETYPE} ${SWITCH_PNG} ${SWITCH_BZ2} ${SWITCH_ZLIB}
-    ${SWITCH_CURL} ${SWITCH_ZLIB} json-headers cryptopp)
+    ${SWITCH_PNG} ${SWITCH_ZLIB} ${SWITCH_CURL} ${SWITCH_ZLIB} json-headers cryptopp)
 
 find_path(SWITCH_JPEG_INCLUDE_DIR jpeglib.h REQUIRED)
 find_library(SWITCH_JPEG jpeg REQUIRED)
@@ -114,6 +125,17 @@ nx_generate_nacp(OUTPUT dekopon.nacp
     VERSION "${DEKOPON_VERSION}"
 )
 
+set(DK_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
+set(DK_ROMFS_STAMP "${CMAKE_CURRENT_BINARY_DIR}/romfs_borealis.stamp")
+file(MAKE_DIRECTORY "${DK_ROMFS_DIR}")
+add_custom_command(OUTPUT "${DK_ROMFS_STAMP}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${BOREALIS_ROMFS_DIR}" "${DK_ROMFS_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${DK_ROMFS_STAMP}"
+    DEPENDS ${BOREALIS_ROMFS_FILES} borealis_romfs_files
+    COMMENT "Staging borealis romfs"
+    VERBATIM)
+set(DK_ROMFS_FILES "${DK_ROMFS_STAMP}")
+
 # Compile deko3d shaders with uam and pack them into the romfs.
 if (ENABLE_DEKO3D)
     # This is scuffed but will be replaced with libuamrt whenever I get around
@@ -135,7 +157,6 @@ if (ENABLE_DEKO3D)
         INSTALL_COMMAND "")
 
     set(DK_SHADER_SRC_DIR "${CMAKE_SOURCE_DIR}/src/video_core/renderer_deko3d/shaders")
-    set(DK_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
     set(DK_ROMFS_SHADER_DIR "${DK_ROMFS_DIR}/shaders")
     file(MAKE_DIRECTORY "${DK_ROMFS_SHADER_DIR}")
 
@@ -160,21 +181,17 @@ if (ENABLE_DEKO3D)
     dk_add_shader(ubershader_vsh vert)
     dk_add_shader(ubershader_fsh frag)
 
-    add_custom_target(dekopon_shaders DEPENDS ${DK_DKSH_FILES})
-    dkp_add_asset_target(dekopon_romfs "${DK_ROMFS_DIR}")
-    add_dependencies(dekopon_romfs dekopon_shaders)
-    set_property(TARGET dekopon_romfs APPEND PROPERTY DKP_ASSET_FILES ${DK_DKSH_FILES})
-
-    nx_create_nro(citra_switch
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nro"
-        NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
-        ROMFS dekopon_romfs
-    )
-else()
-    nx_create_nro(citra_switch
-        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nro"
-        NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
-    )
+    list(APPEND DK_ROMFS_FILES ${DK_DKSH_FILES})
 endif()
+
+add_custom_target(dekopon_romfs_files DEPENDS ${DK_ROMFS_FILES})
+dkp_add_asset_target(dekopon_romfs "${DK_ROMFS_DIR}")
+add_dependencies(dekopon_romfs dekopon_romfs_files)
+set_property(TARGET dekopon_romfs APPEND PROPERTY DKP_ASSET_FILES ${DK_ROMFS_FILES})
+
+nx_create_nro(citra_switch
+    OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nro"
+    NACP "${CMAKE_CURRENT_BINARY_DIR}/dekopon.nacp"
+    ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
+    ROMFS dekopon_romfs
+)

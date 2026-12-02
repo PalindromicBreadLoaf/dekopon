@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include <optional>
 #include <string>
 #include <utility>
 #include <switch.h>
@@ -15,8 +16,8 @@
 #include "citra_switch/config.h"
 #include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
-#include "citra_switch/menu.h"
 #include "citra_switch/overlay_menu.h"
+#include "citra_switch/shell/shell.h"
 #include "citra_switch/usb_storage.h"
 #include "common/horizon_profiling.h"
 #include "common/horizon_thread.h"
@@ -208,7 +209,7 @@ u64 PollInput(PadState& pad, SwitchFrontend::InputState& state) {
 void RunGame(PadState& pad, const std::string& rom) {
     if (!SwitchFrontend::CreateWindow(nwindowGetDefault())) {
         std::printf("EmuWindow no worky.\n");
-        SwitchFrontend::SetMenuNotice("Couldn't create the render window");
+        SwitchFrontend::SetShellNotice("Couldn't create the render window");
         return;
     }
 
@@ -306,21 +307,20 @@ void RunGame(PadState& pad, const std::string& rom) {
         SwitchFrontend::ShutdownProfileCapture();
         SwitchFrontend::StopRom();
         if (SwitchFrontend::ArticDisconnected()) {
-            SwitchFrontend::SetMenuNotice(
+            SwitchFrontend::SetShellNotice(
                 "Artic connection failed. Please check the address and tool/server version");
         } else if (SwitchFrontend::LoadFailed()) {
-            SwitchFrontend::SetMenuNotice("Couldn't launch. Please check keys/ROM");
+            SwitchFrontend::SetShellNotice("Couldn't launch. Please check keys/ROM");
         } else if (rom.starts_with("articinio://") || rom.starts_with("articinin://")) {
             const auto installed = SwitchFrontend::GetSystemFileSetupState();
             const bool complete =
                 rom.starts_with("articinio://") ? installed.old3ds : installed.new3ds;
-            SwitchFrontend::SetMenuNotice(
+            SwitchFrontend::SetShellNotice(
                 complete ? "System-file setup completed"
-                         : "System-file setup stopped before all files were installed",
-                !complete);
+                         : "System-file setup stopped before all files were installed");
         }
     } else {
-        SwitchFrontend::SetMenuNotice("Couldn't launch. ROM not loadable");
+        SwitchFrontend::SetShellNotice("Couldn't launch. ROM not loadable");
     }
 
     // Make sure a lingering overlay never survives into the next game or the library menu.
@@ -371,11 +371,8 @@ int main(int argc, char* argv[]) {
     std::printf("FS & logging up (launch #%d). Logs are located at sdmc:/switch/dekopon/log/\n",
                 launch_count);
 
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
-    padInitializeDefault(&pad);
     hidInitializeTouchScreen();
-    StartSixAxis();
 
     SwitchFrontend::InitializeInput();
 
@@ -387,22 +384,26 @@ int main(int argc, char* argv[]) {
             rom = std::move(pending_rom);
             pending_rom.clear();
         } else {
-            const SwitchFrontend::MenuResult choice = SwitchFrontend::RunMenu(pad);
-            if (choice.action == SwitchFrontend::MenuAction::Exit) {
+            std::optional<std::string> choice = SwitchFrontend::RunShell();
+            if (!choice) {
                 break;
             }
-            rom = choice.path;
+            rom = std::move(*choice);
         }
 
-        if (!rom.empty()) {
-            RunGame(pad, rom);
+        if (rom.empty()) {
+            continue;
         }
+
+        padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+        padInitializeDefault(&pad);
+        StartSixAxis();
+        RunGame(pad, rom);
+        StopSixAxis();
     }
 
-    SwitchFrontend::ShutdownMenu();
     SwitchFrontend::ShutdownProfileCapture();
     SwitchFrontend::ShutdownInput();
-    StopSixAxis();
     SwitchFrontend::Shutdown();
     Common::StopAllThreadWorkers();
     SwitchFrontend::ShutdownUsbStorage();

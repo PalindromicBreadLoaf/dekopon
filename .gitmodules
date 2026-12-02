@@ -116,3 +116,11 @@
 [submodule "externals/libusbhsfs/libusbhsfs"]
 	path = externals/libusbhsfs/libusbhsfs
 	url = https://github.com/DarkMatterCore/libusbhsfs.git
+[submodule "externals/borealis/borealis"]
+	path = externals/borealis/borealis
+	url = https://github.com/PalindromicBreadLoaf/borealis.git
+	branch = porpoise
+[submodule "externals/glm"]
+	path = externals/glm
+	url = https://github.com/g-truc/glm
+	shallow = true

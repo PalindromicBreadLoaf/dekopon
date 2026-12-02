@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 #include <sys/iosupport.h>
+#include <sys/stat.h>
 
 #include <fmt/format.h>
 
@@ -21,6 +24,7 @@
 #include "common/string_util.h"
 #include "common/zstd_compression.h"
 #include "core/file_sys/cia_container.h"
+#include "core/file_sys/ncch_container.h"
 #include "core/file_sys/title_metadata.h"
 #include "core/hle/service/am/am.h"
 #include "core/hle/service/fs/archive.h"
@@ -120,6 +124,17 @@ void FillFromSmdh(GameEntry& entry, const Loader::SMDH& smdh) {
     }
 }
 
+std::string ReadProductCode(const std::string& path) {
+    FileSys::NCCHContainer ncch(path);
+    if (ncch.LoadHeader() != Loader::ResultStatus::Success) {
+        return {};
+    }
+    const auto& raw = ncch.ncch_header.product_code;
+    std::string code{reinterpret_cast<const char*>(raw), sizeof(raw)};
+    code.resize(std::strlen(code.c_str()));
+    return code;
+}
+
 // Reads one candidate file into a GameEntry, or returns false if it isn't a title.
 // `fallback_title` names the entry when there is no SMDH to read a long title out of.
 bool TryLoad(const std::string& path, const std::string& fallback_title, GameEntry& entry) {
@@ -137,6 +152,10 @@ bool TryLoad(const std::string& path, const std::string& fallback_title, GameEnt
     entry.file_type = Loader::GetFileTypeString(loader->GetFileType(), loader->IsFileCompressed());
     entry.insertable = loader->GetFileType() == Loader::FileType::CCI;
     loader->ReadProgramId(entry.program_id);
+    if (loader->GetFileType() != Loader::FileType::THREEDSX &&
+        loader->GetFileType() != Loader::FileType::ELF) {
+        entry.product_code = ReadProductCode(path);
+    }
 
     std::vector<u8> smdh_buffer;
     const Loader::ResultStatus icon_result = loader->ReadIcon(smdh_buffer);
@@ -151,23 +170,213 @@ bool TryLoad(const std::string& path, const std::string& fallback_title, GameEnt
     return true;
 }
 
+class ScanCache {
+public:
+    struct Record {
+        std::uint64_t size{};
+        std::int64_t mtime{};
+        bool is_title{};
+        GameEntry entry;
+    };
+
+    void Load() {
+        records.clear();
+        std::string data;
+        if (FileUtil::ReadFileToString(false, Path(), data) < sizeof(u32) * 2) {
+            return;
+        }
+        Reader reader{data};
+        if (reader.U32() != Magic || reader.U32() != Version) {
+            return;
+        }
+        const u32 count = reader.U32();
+        for (u32 i = 0; i < count && reader.ok; ++i) {
+            std::string path = reader.String();
+            Record record;
+            record.size = reader.U64();
+            record.mtime = static_cast<std::int64_t>(reader.U64());
+            record.is_title = reader.U8() != 0;
+            if (record.is_title) {
+                GameEntry& e = record.entry;
+                e.path = path;
+                e.title = reader.String();
+                e.publisher = reader.String();
+                e.file_type = reader.String();
+                e.insertable = reader.U8() != 0;
+                e.program_id = reader.U64();
+                e.product_code = reader.String();
+                e.icon_size = static_cast<int>(reader.U32());
+                const u32 icon_texels = reader.U32();
+                if (icon_texels > 64 * 64 || !reader.Has(icon_texels * sizeof(u32))) {
+                    reader.ok = false;
+                    break;
+                }
+                e.icon.resize(icon_texels);
+                reader.Bytes(e.icon.data(), icon_texels * sizeof(u32));
+            }
+            if (reader.ok) {
+                records.emplace(std::move(path), std::move(record));
+            }
+        }
+        if (!reader.ok) {
+            records.clear();
+        }
+    }
+
+    bool TryLoadCached(const std::string& path, const std::string& fallback_title,
+                       GameEntry& entry) {
+        struct stat info;
+        if (stat(path.c_str(), &info) != 0) {
+            return TryLoad(path, fallback_title, entry);
+        }
+        const std::uint64_t size = static_cast<std::uint64_t>(info.st_size);
+        const std::int64_t mtime = static_cast<std::int64_t>(info.st_mtime);
+
+        if (const auto it = records.find(path);
+            it != records.end() && it->second.size == size && it->second.mtime == mtime) {
+            seen.emplace(path, it->second);
+            ++hits;
+            if (!it->second.is_title) {
+                return false;
+            }
+            entry = it->second.entry;
+            return true;
+        }
+
+        ++misses;
+        const bool is_title = TryLoad(path, fallback_title, entry);
+        if (is_title && !entry.encrypted) {
+            seen.emplace(path, Record{size, mtime, true, entry});
+            dirty = true;
+        } else if (!is_title && !Loader::GetLoader(path)) {
+            seen.emplace(path, Record{size, mtime, false, {}});
+            dirty = true;
+        }
+        return is_title;
+    }
+
+    void Save() {
+        if (!dirty && seen.size() == records.size()) {
+            return;
+        }
+        std::string data;
+        Writer writer{data};
+        writer.U32(Magic);
+        writer.U32(Version);
+        writer.U32(static_cast<u32>(seen.size()));
+        for (const auto& [path, record] : seen) {
+            writer.String(path);
+            writer.U64(record.size);
+            writer.U64(static_cast<std::uint64_t>(record.mtime));
+            writer.U8(record.is_title);
+            if (record.is_title) {
+                const GameEntry& e = record.entry;
+                writer.String(e.title);
+                writer.String(e.publisher);
+                writer.String(e.file_type);
+                writer.U8(e.insertable);
+                writer.U64(e.program_id);
+                writer.String(e.product_code);
+                writer.U32(static_cast<u32>(e.icon_size));
+                writer.U32(static_cast<u32>(e.icon.size()));
+                writer.Bytes(e.icon.data(), e.icon.size() * sizeof(u32));
+            }
+        }
+        const std::string path = Path();
+        FileUtil::CreateFullPath(path);
+        const std::string temp = path + ".tmp";
+        if (FileUtil::WriteStringToFile(false, temp, data) != data.size() ||
+            (FileUtil::Exists(path) && !FileUtil::Delete(path)) || !FileUtil::Rename(temp, path)) {
+            LOG_ERROR(Frontend, "Failed to write the game list cache {}", path);
+            FileUtil::Delete(temp);
+        }
+    }
+
+private:
+    static constexpr u32 Magic = 0x4C47'4B44; // "DKGL"
+    static constexpr u32 Version = 1;
+
+    static std::string Path() {
+        return GetActiveUserDir() + "cache/game_list.bin";
+    }
+
+    struct Reader {
+        const std::string& data;
+        std::size_t pos = 0;
+        bool ok = true;
+
+        bool Has(std::size_t n) {
+            ok = ok && data.size() - pos >= n;
+            return ok;
+        }
+        void Bytes(void* out, std::size_t n) {
+            if (Has(n)) {
+                std::memcpy(out, data.data() + pos, n);
+                pos += n;
+            }
+        }
+        template <typename T>
+        T Read() {
+            T value{};
+            Bytes(&value, sizeof(T));
+            return value;
+        }
+        u8 U8() { return Read<u8>(); }
+        u32 U32() { return Read<u32>(); }
+        u64 U64() { return Read<u64>(); }
+        std::string String() {
+            const u32 length = U32();
+            if (!Has(length)) {
+                return {};
+            }
+            std::string out = data.substr(pos, length);
+            pos += length;
+            return out;
+        }
+    };
+
+    struct Writer {
+        std::string& data;
+
+        void Bytes(const void* in, std::size_t n) {
+            data.append(static_cast<const char*>(in), n);
+        }
+        void U8(u8 v) { Bytes(&v, sizeof(v)); }
+        void U32(u32 v) { Bytes(&v, sizeof(v)); }
+        void U64(u64 v) { Bytes(&v, sizeof(v)); }
+        void String(const std::string& v) {
+            U32(static_cast<u32>(v.size()));
+            Bytes(v.data(), v.size());
+        }
+    };
+
+    std::unordered_map<std::string, Record> records;
+    std::unordered_map<std::string, Record> seen;
+    bool dirty = false;
+
+public:
+    u32 hits = 0;
+    u32 misses = 0;
+};
+
 void ScanDirectory(const std::string& directory, std::vector<GameEntry>& out, int depth,
-                   bool recursive) {
+                   bool recursive, ScanCache& cache) {
     if (depth > 4) {
         return;
     }
     FileUtil::ForeachDirectoryEntry(
         nullptr, directory,
-        [&out, depth, recursive](u64*, const std::string& dir, const std::string& virtual_name) {
+        [&out, depth, recursive, &cache](u64*, const std::string& dir,
+                                         const std::string& virtual_name) {
             const std::string path = dir + virtual_name;
             if (FileUtil::IsDirectory(path)) {
                 if (recursive) {
-                    ScanDirectory(path + '/', out, depth + 1, recursive);
+                    ScanDirectory(path + '/', out, depth + 1, recursive, cache);
                 }
                 return true;
             }
             GameEntry entry;
-            if (TryLoad(path, std::string{FileUtil::GetFilename(path)}, entry)) {
+            if (cache.TryLoadCached(path, std::string{FileUtil::GetFilename(path)}, entry)) {
                 out.push_back(std::move(entry));
             }
             return true;
@@ -199,12 +408,12 @@ bool ParseTidLow(const std::string& name, std::uint32_t& out) {
 
 // Adds the titles under one title-high folder of a media's title tree.
 void ScanInstalledHigh(Service::FS::MediaType media, std::uint64_t high,
-                       std::vector<GameEntry>& out) {
+                       std::vector<GameEntry>& out, ScanCache& cache) {
     const std::string dir =
         fmt::format("{}{:08x}/", Service::AM::GetMediaTitlePath(media), high >> 32);
     FileUtil::ForeachDirectoryEntry(
         nullptr, dir,
-        [&out, media, high](u64*, const std::string& parent, const std::string& virtual_name) {
+        [&out, media, high, &cache](u64*, const std::string& parent, const std::string& virtual_name) {
             if (!FileUtil::IsDirectory(parent + virtual_name)) {
                 return true;
             }
@@ -220,7 +429,7 @@ void ScanInstalledHigh(Service::FS::MediaType media, std::uint64_t high,
                 return true;
             }
             GameEntry entry;
-            if (!TryLoad(content, fmt::format("{:016X}", tid), entry)) {
+            if (!cache.TryLoadCached(content, fmt::format("{:016X}", tid), entry)) {
                 return true;
             }
             entry.installed = true;
@@ -234,11 +443,11 @@ void ScanInstalledHigh(Service::FS::MediaType media, std::uint64_t high,
 
 // Adds the titles installed on the emulated SD card, plus the launchable system applications
 // on the emulated NAND
-void ScanInstalled(std::vector<GameEntry>& out) {
+void ScanInstalled(std::vector<GameEntry>& out, ScanCache& cache) {
     for (const std::uint64_t high : kLibraryTidHighs) {
-        ScanInstalledHigh(Service::FS::MediaType::SDMC, high, out);
+        ScanInstalledHigh(Service::FS::MediaType::SDMC, high, out, cache);
     }
-    ScanInstalledHigh(Service::FS::MediaType::NAND, kTidHighSystemApplication, out);
+    ScanInstalledHigh(Service::FS::MediaType::NAND, kTidHighSystemApplication, out, cache);
 }
 
 // Reads a CIA's header and TMD
@@ -279,6 +488,19 @@ struct InstalledTmd {
     int content_count{};
 };
 
+// For GM9-made CIAs that don't carry proper version data
+std::uint16_t RemasterVersion(std::uint64_t tid) {
+    FileSys::NCCHContainer ncch(
+        Service::AM::GetTitleContentPath(Service::AM::GetTitleMediaType(tid), tid));
+    if (ncch.Load() != Loader::ResultStatus::Success || !ncch.HasExHeader()) {
+        return 0;
+    }
+    u16_le remaster;
+    std::memcpy(&remaster, ncch.exheader_header.codeset_info.flags.remaster_version,
+                sizeof(remaster));
+    return static_cast<std::uint16_t>((remaster << 10) & 0xFC00);
+}
+
 // Reads the TMD of `tid`, or nothing if that title isn't installed.
 std::optional<InstalledTmd> ReadInstalledTmd(std::uint64_t tid) {
     FileSys::TitleMetadata tmd;
@@ -287,7 +509,11 @@ std::optional<InstalledTmd> ReadInstalledTmd(std::uint64_t tid) {
     if (tmd.Load(path) != Loader::ResultStatus::Success) {
         return std::nullopt;
     }
-    return InstalledTmd{tmd.GetTitleVersion(), static_cast<int>(tmd.GetContentCount())};
+    InstalledTmd installed{tmd.GetTitleVersion(), static_cast<int>(tmd.GetContentCount())};
+    if (installed.version == 0) {
+        installed.version = RemasterVersion(tid);
+    }
+    return installed;
 }
 
 // The files directly under `directory` carrying one of `extensions`, sorted by name.
@@ -520,14 +746,23 @@ std::vector<GameEntry> ScanGames() {
     const SwitchPaths& paths = GetPaths();
     FileUtil::CreateFullPath(paths.roms_dir);
 
+    const auto start = std::chrono::steady_clock::now();
+    ScanCache cache;
+    cache.Load();
     std::vector<GameEntry> games;
-    ScanDirectory(paths.roms_dir, games, 0, paths.scan_recursive);
+    ScanDirectory(paths.roms_dir, games, 0, paths.scan_recursive, cache);
     // Only scan second dir when present.
     if (!paths.roms_dir_2.empty() && paths.roms_dir_2 != paths.roms_dir &&
         FileUtil::IsDirectory(paths.roms_dir_2)) {
-        ScanDirectory(paths.roms_dir_2, games, 0, paths.scan_recursive);
+        ScanDirectory(paths.roms_dir_2, games, 0, paths.scan_recursive, cache);
     }
-    ScanInstalled(games);
+    ScanInstalled(games, cache);
+    cache.Save();
+    LOG_INFO(Frontend, "Scanned {} games in {} ms ({} files from cache, {} opened)", games.size(),
+             std::chrono::duration_cast<std::chrono::milliseconds>(
+                 std::chrono::steady_clock::now() - start)
+                 .count(),
+             cache.hits, cache.misses);
 
     std::sort(games.begin(), games.end(), [](const GameEntry& a, const GameEntry& b) {
         return Common::ToLower(a.title) < Common::ToLower(b.title);

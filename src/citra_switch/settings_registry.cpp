@@ -784,6 +784,12 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                     EntryFlag::None, QuickSection::System},
                    IsPauseInQuickMenu, SetPauseInQuickMenu, false);
 
+    t.Group("Library");
+    t << LocalBool("download_covers",
+                   {"Download Covers",
+                    "Fetches box art from GameTDB."},
+                   AreCoverDownloadsEnabled, SetCoverDownloadsEnabled, true);
+
     t.Group("Updates");
     t << LocalChoice(
         "update_channel",
