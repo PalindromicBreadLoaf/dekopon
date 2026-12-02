@@ -56,6 +56,7 @@ public:
     void InvalidateCacheRange(u32 start_address, std::size_t length) override;
     void ClearExclusiveState() override;
     void SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table) override;
+    void RebuildJitFor(const std::shared_ptr<Memory::PageTable>& page_table) override;
 
     bool HasSingleInstructionBreakAccuracy() override {
         return false;

@@ -359,6 +359,38 @@ void ARM_Dynarmic::SetPageTable(const std::shared_ptr<Memory::PageTable>& page_t
     PruneStaleJits();
 }
 
+void ARM_Dynarmic::RebuildJitFor(const std::shared_ptr<Memory::PageTable>& page_table) {
+    const auto matches = [&](const std::weak_ptr<Memory::PageTable>& key) {
+        return key.lock() == page_table;
+    };
+    ThreadContext ctx{};
+    bool was_current = false;
+    for (const auto& [key, owned] : jits) {
+        if (owned.get() == jit && matches(key)) {
+            SaveContext(ctx);
+            was_current = true;
+        }
+    }
+    std::size_t dropped = 0;
+    for (auto it = jits.begin(); it != jits.end();) {
+        if (matches(it->first)) {
+            it = jits.erase(it);
+            ++dropped;
+        } else {
+            ++it;
+        }
+    }
+    if (dropped == 0) {
+        return;
+    }
+    LOG_INFO(Core_ARM11, "Rebuilt {} JIT(s) on core {} for fastmem", dropped, GetID());
+    if (was_current) {
+        jit = nullptr;
+        SetPageTable(page_table);
+        LoadContext(ctx);
+    }
+}
+
 // Drop JITs whose process has died.
 void ARM_Dynarmic::PruneStaleJits() {
     std::size_t pruned = 0;

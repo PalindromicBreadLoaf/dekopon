@@ -91,6 +91,9 @@ public:
     /// Notify CPU emulation that page tables have changed
     virtual void SetPageTable(const std::shared_ptr<Memory::PageTable>& page_table) = 0;
 
+    /// Rebuilds any JIT compiled for this page table for a fastmem arena.
+    virtual void RebuildJitFor(const std::shared_ptr<Memory::PageTable>& page_table) {}
+
     /**
      * Set the Program Counter to an address
      * @param addr Address to set PC to

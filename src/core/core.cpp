@@ -1067,6 +1067,20 @@ void System::serialize(Archive& ar, const unsigned int file_version) {
     ar&* gpu.get();
     ar & movie;
 
+    if (Archive::is_loading::value && app_loader) {
+        u64 program_id = 0;
+        app_loader->ReadProgramId(program_id);
+        for (const auto& process : kernel->GetProcessList()) {
+            if (process->codeset && process->codeset->program_id == program_id) {
+                memory->EnableFastmem(*process->vm_manager.page_table);
+                for (auto& cpu_core : cpu_cores) {
+                    cpu_core->RebuildJitFor(process->vm_manager.page_table);
+                }
+                break;
+            }
+        }
+    }
+
     // This needs to be set from somewhere - might as well be here!
     if (Archive::is_loading::value) {
         u32 cheats_pid;
