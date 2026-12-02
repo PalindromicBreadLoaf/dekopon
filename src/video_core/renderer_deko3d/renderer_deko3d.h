@@ -148,6 +148,7 @@ private:
     DkMemBlock fb_memblock = nullptr;
     std::array<DkImage, NumFramebuffers> framebuffers{};
     DkSwapchain swapchain = nullptr;
+    u32 swap_interval = 1;
 
     DkMemBlock code_memblock = nullptr;
     DkShader present_vsh{};

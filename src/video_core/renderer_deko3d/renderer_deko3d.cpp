@@ -211,6 +211,7 @@ void RendererDeko3D::CreateSwapchain(void* window_handle, u32 width, u32 height)
     dkSwapchainMakerDefaults(&swapchain_maker, device, window_handle, swapchain_images.data(),
                              NumFramebuffers);
     swapchain = dkSwapchainCreate(&swapchain_maker);
+    swap_interval = 1;
 }
 
 void RendererDeko3D::DestroySwapchain() {
@@ -731,6 +732,11 @@ void RendererDeko3D::Present(FrameContext& frame) {
     // Signal so the next reuse of this context waits precisely on this frame's GPU work.
     dkQueueSignalFence(queue, &frame.fence, false);
     frame.fence_pending = true;
+    const u32 wanted_interval = Settings::values.use_vsync.GetValue() ? 1 : 0;
+    if (wanted_interval != swap_interval) {
+        swap_interval = wanted_interval;
+        dkSwapchainSetSwapInterval(swapchain, swap_interval);
+    }
     dkQueuePresentImage(queue, swapchain, slot);
 }
 
