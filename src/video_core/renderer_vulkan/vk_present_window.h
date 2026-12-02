@@ -9,6 +9,7 @@
 #include <span>
 #include <queue>
 #include "common/polyfill_thread.h"
+#include "video_core/overlay_geometry.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
 #ifdef ENABLE_LSFG
 #include "video_core/frame_generation.h"
@@ -29,11 +30,7 @@ class Scheduler;
 class RenderManager;
 
 struct OverlayDraw {
-    struct Batch {
-        std::array<float, 4> color;
-        u32 first;
-        u32 count;
-    };
+    using Batch = VideoCore::OverlayBatch;
     std::vector<Batch> batches;
     u32 base_vertex{};
 

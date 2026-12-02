@@ -27,6 +27,7 @@
 #include "video_core/host_shaders/vulkan_cursor_vert.h"
 #include "video_core/host_shaders/vulkan_overlay_frag.h"
 #include "video_core/host_shaders/vulkan_overlay_vert.h"
+#include "video_core/overlay_geometry.h"
 #include "video_core/renderer_vulkan/overlay_font.h"
 
 #include <algorithm>
@@ -1636,116 +1637,6 @@ void RendererVulkan::DrawCursor(const Layout::FramebufferLayout& layout) {
     });
 }
 
-namespace {
-struct OverlayCanvas {
-    float width;
-    float height;
-    u32 rotation; // Degrees clockwise.
-
-    // Font sizes key off the short edge so text keeps its size when the canvas turns.
-    float ShortEdge() const {
-        return std::min(width, height);
-    }
-};
-
-OverlayCanvas MakeOverlayCanvas(const Layout::FramebufferLayout& layout) {
-    const u32 rotation = VideoCore::GetOverlayRotation();
-    const bool upright = rotation == 90 || rotation == 270;
-    return {static_cast<float>(upright ? layout.height : layout.width),
-            static_cast<float>(upright ? layout.width : layout.height), rotation};
-}
-
-// Builds overlay geometry in canvas pixels.
-class OverlayBuilder {
-public:
-    OverlayBuilder(std::vector<float>& verts, const OverlayCanvas& canvas)
-        : verts{verts}, canvas{canvas} {
-        const bool upright = canvas.rotation == 90 || canvas.rotation == 270;
-        inv_w = 2.0f / (upright ? canvas.height : canvas.width);
-        inv_h = 2.0f / (upright ? canvas.width : canvas.height);
-    }
-
-    u32 VertexCount() const {
-        return static_cast<u32>(verts.size() / kFloatsPerVertex);
-    }
-
-    void AddRect(float x0, float y0, float x1, float y1) {
-        PushQuad(x0, y0, x1, y1, OverlayFont::kWhiteU, OverlayFont::kWhiteV, OverlayFont::kWhiteU,
-                 OverlayFont::kWhiteV);
-    }
-
-    // Width in output pixels that a string occupies.
-    static float Measure(std::string_view text, float scale) {
-        float width = 0.0f;
-        for (char c : text) {
-            width += OverlayFont::GlyphFor(c).xadvance * scale;
-        }
-        return width;
-    }
-
-    // Draws a string with its line box's top-left at (ox, oy).
-    void AddText(float ox, float oy, std::string_view text, float scale) {
-        float pen = ox;
-        for (char c : text) {
-            const OverlayFont::Glyph& g = OverlayFont::GlyphFor(c);
-            if (g.w > 0.0f && g.h > 0.0f) {
-                const float qx = pen + g.xoff * scale;
-                const float qy = oy + g.yoff * scale;
-                PushQuad(qx, qy, qx + g.w * scale, qy + g.h * scale, g.u0, g.v0, g.u1, g.v1);
-            }
-            pen += g.xadvance * scale;
-        }
-    }
-
-private:
-    static constexpr int kFloatsPerVertex = 4;
-
-    void PushQuad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1) {
-        const std::array<float, 2> tl = Project(x0, y0);
-        const std::array<float, 2> tr = Project(x1, y0);
-        const std::array<float, 2> br = Project(x1, y1);
-        const std::array<float, 2> bl = Project(x0, y1);
-        const auto push = [this](const std::array<float, 2>& p, float u, float v) {
-            verts.insert(verts.end(), {p[0], p[1], u, v});
-        };
-        push(tl, u0, v0);
-        push(tr, u1, v0);
-        push(br, u1, v1);
-        push(tl, u0, v0);
-        push(br, u1, v1);
-        push(bl, u0, v1);
-    }
-
-    // Canvas pixels to clip space.
-    std::array<float, 2> Project(float x, float y) const {
-        float px = x;
-        float py = y;
-        switch (canvas.rotation) {
-        case 90:
-            px = canvas.height - y;
-            py = x;
-            break;
-        case 180:
-            px = canvas.width - x;
-            py = canvas.height - y;
-            break;
-        case 270:
-            px = y;
-            py = canvas.width - x;
-            break;
-        default:
-            break;
-        }
-        return {px * inv_w - 1.0f, py * inv_h - 1.0f};
-    }
-
-    std::vector<float>& verts;
-    OverlayCanvas canvas;
-    float inv_w;
-    float inv_h;
-};
-} // namespace
-
 OverlayDraw RendererVulkan::PrepareFpsOverlay(const Layout::FramebufferLayout& layout,
                                               Frame* frame) {
     if (!Settings::values.show_fps.GetValue()) {
@@ -1763,60 +1654,7 @@ OverlayDraw RendererVulkan::PrepareFpsOverlay(const Layout::FramebufferLayout& l
 #endif
         overlay_last_update = now;
     }
-
-    char text[16];
-    const int fps = std::clamp(static_cast<int>(std::lround(overlay_game_fps)), 0, 999);
-    std::snprintf(text, sizeof(text), "FPS %d", fps);
-
-    const OverlayCanvas canvas = MakeOverlayCanvas(layout);
-    const float w = canvas.width;
-    const float h = canvas.height;
-    if (w <= 0.0f || h <= 0.0f) {
-        return {};
-    }
-
-    // Font em size scaled to the output so the counter stays a consistent size everywhere.
-    const float em = std::max(14.0f, std::round(canvas.ShortEdge() / 32.0f));
-    const float scale = em / OverlayFont::kBakePixelHeight;
-    const float margin = std::round(em * 0.6f);
-    const float pad = std::round(em * 0.35f);
-
-    // A *tasteful* box around the menu.
-    float ink_top = OverlayFont::kAscent;
-    float ink_bottom = 0.0f;
-    for (const char* p = text; *p != '\0'; ++p) {
-        const OverlayFont::Glyph& g = OverlayFont::GlyphFor(*p);
-        if (g.h > 0.0f) {
-            ink_top = std::min(ink_top, g.yoff);
-            ink_bottom = std::max(ink_bottom, g.yoff + g.h);
-        }
-    }
-
-    std::vector<float> verts;
-    verts.reserve(256);
-    OverlayBuilder builder{verts, canvas};
-
-    const float text_w = OverlayBuilder::Measure(text, scale);
-
-    builder.AddRect(margin - pad, margin + ink_top * scale - pad, margin + text_w + pad,
-                    margin + ink_bottom * scale + pad);
-    const u32 box_vertices = builder.VertexCount();
-
-    builder.AddText(margin, margin, text, scale);
-    const u32 glyph_vertices = builder.VertexCount() - box_vertices;
-
-    constexpr std::array<float, 4> box_color = {0.0f, 0.0f, 0.0f, 0.55f};
-    constexpr std::array<float, 4> text_color = {0.53f, 1.0f, 0.53f, 1.0f};
-
-    OverlayDraw overlay;
-    if (!UploadOverlayVertices(frame, verts, overlay)) {
-        return {};
-    }
-    overlay.batches.push_back({box_color, 0, box_vertices});
-    if (glyph_vertices > 0) {
-        overlay.batches.push_back({text_color, box_vertices, glyph_vertices});
-    }
-    return overlay;
+    return UploadOverlay(frame, VideoCore::BuildFpsOverlay(layout, overlay_game_fps));
 }
 
 OverlayDraw RendererVulkan::PrepareShaderNotice(const Layout::FramebufferLayout& layout,
@@ -1832,124 +1670,11 @@ OverlayDraw RendererVulkan::PrepareShaderNotice(const Layout::FramebufferLayout&
     if (now >= shader_notice_until) {
         return {};
     }
-
-    char text[32];
-    if (pending > 0) {
-        std::snprintf(text, sizeof(text), "Compiling shaders  %u", pending);
-    } else {
-        std::snprintf(text, sizeof(text), "Compiling shaders");
-    }
-
-    const OverlayCanvas canvas = MakeOverlayCanvas(layout);
-    const float w = canvas.width;
-    const float h = canvas.height;
-    if (w <= 0.0f || h <= 0.0f) {
-        return {};
-    }
-
-    const float em = std::max(14.0f, std::round(canvas.ShortEdge() / 32.0f));
-    const float scale = em / OverlayFont::kBakePixelHeight;
-    const float margin = std::round(em * 0.6f);
-    const float pad = std::round(em * 0.35f);
-
-    float ink_top = OverlayFont::kAscent;
-    float ink_bottom = 0.0f;
-    for (const char* p = text; *p != '\0'; ++p) {
-        const OverlayFont::Glyph& g = OverlayFont::GlyphFor(*p);
-        if (g.h > 0.0f) {
-            ink_top = std::min(ink_top, g.yoff);
-            ink_bottom = std::max(ink_bottom, g.yoff + g.h);
-        }
-    }
-
-    std::vector<float> verts;
-    verts.reserve(256);
-    OverlayBuilder builder{verts, canvas};
-
-    const float text_w = OverlayBuilder::Measure(text, scale);
-
-    // Anchor the box to the bottom-left so it stays clear of the FPS counter.
-    const float ox = margin;
-    const float oy = h - margin - pad - ink_bottom * scale;
-
-    builder.AddRect(ox - pad, oy + ink_top * scale - pad, ox + text_w + pad,
-                    oy + ink_bottom * scale + pad);
-    const u32 box_vertices = builder.VertexCount();
-
-    builder.AddText(ox, oy, text, scale);
-    const u32 glyph_vertices = builder.VertexCount() - box_vertices;
-
-    constexpr std::array<float, 4> box_color = {0.0f, 0.0f, 0.0f, 0.55f};
-    constexpr std::array<float, 4> text_color = {1.0f, 0.82f, 0.35f, 1.0f};
-
-    OverlayDraw overlay;
-    if (!UploadOverlayVertices(frame, verts, overlay)) {
-        return {};
-    }
-    overlay.batches.push_back({box_color, 0, box_vertices});
-    if (glyph_vertices > 0) {
-        overlay.batches.push_back({text_color, box_vertices, glyph_vertices});
-    }
-    return overlay;
+    return UploadOverlay(frame, VideoCore::BuildShaderNoticeOverlay(layout, pending));
 }
 
 OverlayDraw RendererVulkan::PrepareToast(const Layout::FramebufferLayout& layout, Frame* frame) {
-    const std::string text = VideoCore::GetOverlayToast();
-    if (text.empty()) {
-        return {};
-    }
-
-    const OverlayCanvas canvas = MakeOverlayCanvas(layout);
-    const float w = canvas.width;
-    const float h = canvas.height;
-    if (w <= 0.0f || h <= 0.0f) {
-        return {};
-    }
-
-    const float em = std::max(16.0f, std::round(canvas.ShortEdge() / 28.0f));
-    const float scale = em / OverlayFont::kBakePixelHeight;
-    const float margin = std::round(em * 1.2f);
-    const float pad = std::round(em * 0.45f);
-
-    float ink_top = OverlayFont::kAscent;
-    float ink_bottom = 0.0f;
-    for (const char c : text) {
-        const OverlayFont::Glyph& g = OverlayFont::GlyphFor(c);
-        if (g.h > 0.0f) {
-            ink_top = std::min(ink_top, g.yoff);
-            ink_bottom = std::max(ink_bottom, g.yoff + g.h);
-        }
-    }
-
-    std::vector<float> verts;
-    verts.reserve(512);
-    OverlayBuilder builder{verts, canvas};
-
-    const float text_w = OverlayBuilder::Measure(text, scale);
-
-    // Bottom centre, above the shader notice's row.
-    const float ox = std::round((w - text_w) / 2.0f);
-    const float oy = h - margin - pad - ink_bottom * scale;
-
-    builder.AddRect(ox - pad, oy + ink_top * scale - pad, ox + text_w + pad,
-                    oy + ink_bottom * scale + pad);
-    const u32 box_vertices = builder.VertexCount();
-
-    builder.AddText(ox, oy, text, scale);
-    const u32 glyph_vertices = builder.VertexCount() - box_vertices;
-
-    constexpr std::array<float, 4> box_color = {0.05f, 0.06f, 0.08f, 0.85f};
-    constexpr std::array<float, 4> text_color = {1.0f, 1.0f, 1.0f, 1.0f};
-
-    OverlayDraw overlay;
-    if (!UploadOverlayVertices(frame, verts, overlay)) {
-        return {};
-    }
-    overlay.batches.push_back({box_color, 0, box_vertices});
-    if (glyph_vertices > 0) {
-        overlay.batches.push_back({text_color, box_vertices, glyph_vertices});
-    }
-    return overlay;
+    return UploadOverlay(frame, VideoCore::BuildToastOverlay(layout, VideoCore::GetOverlayToast()));
 }
 
 OverlayDraw RendererVulkan::PrepareQuickMenu(const Layout::FramebufferLayout& layout,
@@ -1957,195 +1682,19 @@ OverlayDraw RendererVulkan::PrepareQuickMenu(const Layout::FramebufferLayout& la
     if (!VideoCore::IsOverlayMenuVisible()) {
         return {};
     }
-    const VideoCore::OverlayMenuState state = VideoCore::GetOverlayMenuState();
-    if (!state.visible) {
+    return UploadOverlay(frame,
+                         VideoCore::BuildQuickMenuOverlay(layout, VideoCore::GetOverlayMenuState()));
+}
+
+OverlayDraw RendererVulkan::UploadOverlay(Frame* frame, VideoCore::OverlayGeometry geometry) {
+    if (geometry.Empty()) {
         return {};
     }
-
-    const OverlayCanvas canvas = MakeOverlayCanvas(layout);
-    const float w = canvas.width;
-    const float h = canvas.height;
-    if (w <= 0.0f || h <= 0.0f) {
-        return {};
-    }
-
-    std::vector<float> verts;
-    verts.reserve(2048);
-    OverlayBuilder builder{verts, canvas};
-
-    // Font em size scaled to the output so the menu is a consistent size everywhere.
-    const float em = std::max(18.0f, std::round(canvas.ShortEdge() / 26.0f));
-    const float title_em = std::round(em * 1.18f);
-    const float scale = em / OverlayFont::kBakePixelHeight;
-    const float title_scale = title_em / OverlayFont::kBakePixelHeight;
-    const float line_h = OverlayFont::kLineHeight * scale;
-    const float title_line_h = OverlayFont::kLineHeight * title_scale;
-    const float row_h = std::round(line_h * 1.5f);
-    const float footer_h = line_h;
-    const float pad = std::round(em * 0.9f);
-    const float sep_gap = std::round(row_h * 0.4f);
-    const float col_gap = em * 1.4f;
-
-    // Size the panel to its contents and centre it.
-    float max_row_w = 0.0f;
-    for (const auto& item : state.items) {
-        float rw = OverlayBuilder::Measure(item.label, scale);
-        if (!item.value.empty()) {
-            rw += col_gap + OverlayBuilder::Measure(item.value, scale);
-        }
-        max_row_w = std::max(max_row_w, rw);
-    }
-    const int n = static_cast<int>(state.items.size());
-    const float inner_w = std::max({max_row_w, OverlayBuilder::Measure(state.title, title_scale),
-                                    OverlayBuilder::Measure(state.hint, scale)});
-    const float panel_w = std::clamp(inner_w + 2.0f * pad, 0.35f * w, 0.92f * w);
-    const float panel_h =
-        pad + title_line_h + sep_gap + static_cast<float>(n) * row_h + sep_gap + footer_h + pad;
-    const float panel_x0 = std::round((w - panel_w) / 2.0f);
-    const float panel_y0 = std::round((h - panel_h) / 2.0f);
-    const float panel_x1 = panel_x0 + panel_w;
-    const float panel_y1 = panel_y0 + panel_h;
-
-    std::vector<OverlayDraw::Batch> batches;
-    const auto emit = [&](const std::array<float, 4>& color, u32 start) {
-        const u32 count = builder.VertexCount() - start;
-        if (count > 0) {
-            batches.push_back({color, start, count});
-        }
-    };
-
-    constexpr std::array<float, 4> c_dim = {0.0f, 0.0f, 0.0f, 0.55f};
-    constexpr std::array<float, 4> c_panel = {0.10f, 0.11f, 0.14f, 0.96f};
-    constexpr std::array<float, 4> c_accent = {0.30f, 0.34f, 0.45f, 0.9f};
-    constexpr std::array<float, 4> c_highlight = {0.20f, 0.45f, 0.85f, 0.9f};
-    constexpr std::array<float, 4> c_title = {1.0f, 1.0f, 1.0f, 1.0f};
-    constexpr std::array<float, 4> c_row = {0.82f, 0.85f, 0.92f, 1.0f};
-    constexpr std::array<float, 4> c_header = {0.55f, 0.62f, 0.80f, 1.0f};
-    constexpr std::array<float, 4> c_sel = {1.0f, 1.0f, 1.0f, 1.0f};
-    constexpr std::array<float, 4> c_footer = {0.60f, 0.63f, 0.72f, 1.0f};
-
-    // Dim the running game.
-    {
-        const u32 s = builder.VertexCount();
-        builder.AddRect(0.0f, 0.0f, w, h);
-        emit(c_dim, s);
-    }
-    {
-        const u32 s = builder.VertexCount();
-        builder.AddRect(panel_x0, panel_y0, panel_x1, panel_y1);
-        emit(c_panel, s);
-    }
-
-    // Walk down the panel building each section's vertical extents.
-    float pen_y = panel_y0 + pad;
-    const float title_x =
-        std::round(panel_x0 + (panel_w - OverlayBuilder::Measure(state.title, title_scale)) / 2.0f);
-    const float title_y = pen_y;
-    pen_y += title_line_h + sep_gap * 0.5f;
-    const float underline_y = std::round(pen_y);
-    pen_y += sep_gap * 0.5f;
-    const float rows_top = pen_y;
-    pen_y = rows_top + static_cast<float>(n) * row_h + sep_gap * 0.5f;
-    const float footer_line_y = std::round(pen_y);
-    pen_y += sep_gap * 0.5f;
-    const float footer_y = pen_y;
-
-    // Title underline and footer separator.
-    {
-        const u32 s = builder.VertexCount();
-        const float lx0 = panel_x0 + pad;
-        const float lx1 = panel_x1 - pad;
-        const float th = std::max(1.0f, std::round(em / 12.0f));
-        builder.AddRect(lx0, underline_y, lx1, underline_y + th);
-        builder.AddRect(lx0, footer_line_y, lx1, footer_line_y + th);
-        emit(c_accent, s);
-    }
-
-    const bool has_selection = n > 0 && state.selected >= 0 && state.selected < n &&
-                               !state.items[state.selected].is_header;
-
-    // Highlight bar behind the selected row.
-    if (has_selection) {
-        const u32 s = builder.VertexCount();
-        const float top = rows_top + static_cast<float>(state.selected) * row_h;
-        const float inset = std::round(row_h * 0.08f);
-        builder.AddRect(panel_x0 + pad * 0.5f, top + inset, panel_x1 - pad * 0.5f,
-                        top + row_h - inset);
-        emit(c_highlight, s);
-    }
-
-    // Title.
-    {
-        const u32 s = builder.VertexCount();
-        builder.AddText(title_x, title_y, state.title, title_scale);
-        emit(c_title, s);
-    }
-
-    const auto add_row = [&](int i) {
-        const auto& item = state.items[i];
-        const float top = rows_top + static_cast<float>(i) * row_h;
-        const float ty = std::round(top + (row_h - line_h) / 2.0f);
-        builder.AddText(panel_x0 + pad, ty, item.label, scale);
-        if (!item.value.empty()) {
-            const float vx = panel_x1 - pad - OverlayBuilder::Measure(item.value, scale);
-            builder.AddText(vx, ty, item.value, scale);
-        }
-    };
-
-    // Draw non-selected rows, then the selected row brighter on top of its highlight.
-    {
-        const u32 s = builder.VertexCount();
-        for (int i = 0; i < n; ++i) {
-            if (i != state.selected && !state.items[i].is_header) {
-                add_row(i);
-            }
-        }
-        emit(c_row, s);
-    }
-
-    {
-        const u32 s = builder.VertexCount();
-        for (int i = 0; i < n; ++i) {
-            if (!state.items[i].is_header) {
-                continue;
-            }
-            add_row(i);
-            const float top = rows_top + static_cast<float>(i) * row_h;
-            const float rule_x0 = panel_x0 + pad +
-                                  OverlayBuilder::Measure(state.items[i].label, scale) + em * 0.6f;
-            const float rule_x1 = panel_x1 - pad;
-            const float rule_y = std::round(top + row_h / 2.0f);
-            if (rule_x1 > rule_x0) {
-                builder.AddRect(rule_x0, rule_y, rule_x1,
-                                rule_y + std::max(1.0f, std::round(em / 16.0f)));
-            }
-        }
-        emit(c_header, s);
-    }
-    if (has_selection) {
-        const u32 s = builder.VertexCount();
-        add_row(state.selected);
-        emit(c_sel, s);
-    }
-
-    // Footer hint.
-    if (!state.hint.empty()) {
-        const u32 s = builder.VertexCount();
-        const float fx =
-            std::round(panel_x0 + (panel_w - OverlayBuilder::Measure(state.hint, scale)) / 2.0f);
-        builder.AddText(fx, footer_y, state.hint, scale);
-        emit(c_footer, s);
-    }
-
-    if (batches.empty()) {
-        return {};
-    }
-
     OverlayDraw overlay;
-    if (!UploadOverlayVertices(frame, verts, overlay)) {
+    if (!UploadOverlayVertices(frame, geometry.vertices, overlay)) {
         return {};
     }
-    overlay.batches = std::move(batches);
+    overlay.batches = std::move(geometry.batches);
     return overlay;
 }
 
