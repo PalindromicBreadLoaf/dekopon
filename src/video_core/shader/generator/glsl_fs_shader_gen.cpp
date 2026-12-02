@@ -144,6 +144,12 @@ vec4 secondary_fragment_color = vec4(0.0);
     WriteScissor();
     WriteDepth();
 
+    WriteTextureSamples();
+    const bool early_alpha_test = CanHoistAlphaTest();
+    if (early_alpha_test) {
+        WriteEarlyAlphaTest();
+    }
+
     // Write shader source to emulate all enabled PICA lights
     WriteLighting();
 
@@ -164,8 +170,9 @@ vec4 secondary_fragment_color = vec4(0.0);
         WriteTevStage(index);
     }
 
-    // Append the alpha test condition
-    WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+    if (!early_alpha_test) {
+        WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+    }
 
     // Emulate the fog
     switch (config.texture.fog_mode) {
@@ -183,7 +190,10 @@ vec4 secondary_fragment_color = vec4(0.0);
     if (config.framebuffer.shadow_rendering) {
         WriteShadow();
     } else {
-        out += "gl_FragDepth = depth;\n";
+        if (!profile.depth_from_viewport ||
+            config.framebuffer.depthmap_enable == RasterizerRegs::DepthBuffering::WBuffering) {
+            out += "gl_FragDepth = depth;\n";
+        }
         // Round the final fragment color to maintain the PICA's 8 bits of precision
         out += "combiner_output = byteround(combiner_output);\n";
         WriteBlending();
@@ -232,6 +242,102 @@ void FragmentModule::WriteScissor() {
            "gl_FragCoord.y < float(scissor_y2))) discard;\n";
 }
 
+// Each use would otherwise be a separate texture instruction since uam doesn't merge.
+// libuamrt should fix that
+void FragmentModule::WriteTextureSamples() {
+    using Source = Pica::TexturingRegs::TevStageConfig::Source;
+    std::array<bool, 4> used{};
+    for (const auto& raw : config.texture.tev_stages) {
+        const TexturingRegs::TevStageConfig stage = raw;
+        if (IsPassThroughTevStage(stage)) {
+            continue;
+        }
+        for (const Source source : {stage.color_source1.Value(), stage.color_source2.Value(),
+                                    stage.color_source3.Value(), stage.alpha_source1.Value(),
+                                    stage.alpha_source2.Value(), stage.alpha_source3.Value()}) {
+            if (source >= Source::Texture0 && source <= Source::Texture3) {
+                used[static_cast<u32>(source) - static_cast<u32>(Source::Texture0)] = true;
+            }
+        }
+    }
+    for (u32 unit = 0; unit < used.size(); ++unit) {
+        if (used[unit]) {
+            out += fmt::format("vec4 texcolor{0} = sampleTexUnit{0}();\n", unit);
+        }
+    }
+}
+
+// Fragments that fail the alpha test can skip the lighting maths when the TEV alpha chain reads
+// nothing lighting or a colour channel could have produced.
+bool FragmentModule::CanHoistAlphaTest() const {
+    using Source = Pica::TexturingRegs::TevStageConfig::Source;
+    using AlphaModifier = Pica::TexturingRegs::TevStageConfig::AlphaModifier;
+    using Operation = Pica::TexturingRegs::TevStageConfig::Operation;
+    if (!config.lighting.enable ||
+        config.framebuffer.alpha_test_func == FramebufferRegs::CompareFunc::Always) {
+        return false;
+    }
+    for (u32 index = 0; index < config.texture.tev_stages.size(); ++index) {
+        const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
+        if (IsPassThroughTevStage(stage)) {
+            continue;
+        }
+        if (stage.color_op == Operation::Dot3_RGBA) {
+            return false;
+        }
+        const std::array<std::pair<Source, AlphaModifier>, 3> inputs{{
+            {stage.alpha_source1, stage.alpha_modifier1},
+            {stage.alpha_source2, stage.alpha_modifier2},
+            {stage.alpha_source3, stage.alpha_modifier3},
+        }};
+        for (auto [source, modifier] : inputs) {
+            if (index == 0 && source == Source::Previous) {
+                source = stage.alpha_source3;
+            }
+            if (source == Source::PrimaryFragmentColor ||
+                source == Source::SecondaryFragmentColor) {
+                return false;
+            }
+            const bool reads_alpha = modifier == AlphaModifier::SourceAlpha ||
+                                     modifier == AlphaModifier::OneMinusSourceAlpha;
+            if (!reads_alpha && (source == Source::Previous || source == Source::PreviousBuffer)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+void FragmentModule::WriteEarlyAlphaTest() {
+    out += "{\n"
+           "vec4 combiner_buffer = vec4(0.0);\n"
+           "vec4 next_combiner_buffer = tev_combiner_buffer_color;\n"
+           "vec4 combiner_output = vec4(0.0);\n"
+           "float alpha_results_1 = 0.0;\n"
+           "float alpha_results_2 = 0.0;\n"
+           "float alpha_results_3 = 0.0;\n";
+    for (u32 index = 0; index < config.texture.tev_stages.size(); ++index) {
+        const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
+        if (!IsPassThroughTevStage(stage)) {
+            out += "alpha_results_1 = ";
+            AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
+            out += ";\nalpha_results_2 = ";
+            AppendAlphaModifier(stage.alpha_modifier2, stage.alpha_source2, index);
+            out += ";\nalpha_results_3 = ";
+            AppendAlphaModifier(stage.alpha_modifier3, stage.alpha_source3, index);
+            out += ";\ncombiner_output.a = clamp(byteround(";
+            AppendAlphaCombiner(stage.alpha_op);
+            out += fmt::format(") * {}.0, 0.0, 1.0);\n", stage.GetAlphaMultiplier());
+        }
+        out += "combiner_buffer = next_combiner_buffer;\n";
+        if (config.TevStageUpdatesCombinerBufferAlpha(index)) {
+            out += "next_combiner_buffer.a = combiner_output.a;\n";
+        }
+    }
+    WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+    out += "}\n";
+}
+
 std::string FragmentModule::GetSource(Pica::TexturingRegs::TevStageConfig::Source source,
                                       u32 tev_index) {
     using Source = Pica::TexturingRegs::TevStageConfig::Source;
@@ -243,13 +349,13 @@ std::string FragmentModule::GetSource(Pica::TexturingRegs::TevStageConfig::Sourc
     case Source::SecondaryFragmentColor:
         return "secondary_fragment_color";
     case Source::Texture0:
-        return "sampleTexUnit0()";
+        return "texcolor0";
     case Source::Texture1:
-        return "sampleTexUnit1()";
+        return "texcolor1";
     case Source::Texture2:
-        return "sampleTexUnit2()";
+        return "texcolor2";
     case Source::Texture3:
-        return "sampleTexUnit3()";
+        return "texcolor3";
     case Source::PreviousBuffer:
         return "combiner_buffer";
     case Source::Constant:
@@ -1677,6 +1783,15 @@ vec4 shadowTextureCube(vec2 uv, float w) {
 }
 
 void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
+    const auto sample_2d = [&](u32 unit, u32 coord) {
+        if (profile.implicit_tex_lod) {
+            return fmt::format("return texture(tex{0}, texcoord{1}, tex_lod_bias[{0}]);", unit,
+                               coord);
+        }
+        return fmt::format("return textureLod(tex{0}, texcoord{1}, getLod(texcoord{1} * "
+                           "vec2(textureSize(tex{0}, 0))) + tex_lod_bias[{0}]);",
+                           unit, coord);
+    };
     out += fmt::format("vec4 sampleTexUnit{}() {{\n", texture_unit);
     if (texture_unit == 0 &&
         config.texture.texture0_type == TexturingRegs::TextureConfig::Disabled) {
@@ -1709,8 +1824,7 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
     case 0:
         switch (config.texture.texture0_type) {
         case TexturingRegs::TextureConfig::Texture2D:
-            out += "return textureLod(tex0, texcoord0, getLod(texcoord0 * "
-                   "vec2(textureSize(tex0, 0))) + tex_lod_bias[0]);";
+            out += sample_2d(0, 0);
             break;
         case TexturingRegs::TextureConfig::Projection2D:
             // TODO (wwylele): find the exact LOD formula for projection texture
@@ -1734,17 +1848,10 @@ void FragmentModule::DefineTexUnitSampler(u32 texture_unit) {
         }
         break;
     case 1:
-        out += "return textureLod(tex1, texcoord1, getLod(texcoord1 * vec2(textureSize(tex1, "
-               "0))) + tex_lod_bias[1]);";
+        out += sample_2d(1, 1);
         break;
     case 2:
-        if (config.texture.texture2_use_coord1) {
-            out += "return textureLod(tex2, texcoord1, getLod(texcoord1 * "
-                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
-        } else {
-            out += "return textureLod(tex2, texcoord2, getLod(texcoord2 * "
-                   "vec2(textureSize(tex2, 0))) + tex_lod_bias[2]);";
-        }
+        out += sample_2d(2, config.texture.texture2_use_coord1 ? 1 : 2);
         break;
     case 3:
         if (config.proctex.enable) {
