@@ -17,6 +17,7 @@
 #include "citra_switch/config.h"
 #include "citra_switch/emu_window.h"
 #include "common/file_util.h"
+#include "common/horizon_meminfo.h"
 #include "common/horizon_boost.h"
 #include "common/horizon_thread.h"
 #include "common/thread.h"
@@ -352,7 +353,8 @@ bool BootRom(const std::string& rom_arg) {
     }
 #endif
 
-    LOG_INFO(Frontend, "Booting ROM {}", path);
+    LOG_INFO(Frontend, "Booting ROM {} ({} MiB of heap in use)", path,
+             Common::GetHorizonHeapInUse() >> 20);
 
     s_load_ok = false;
     s_artic_disconnected = false;

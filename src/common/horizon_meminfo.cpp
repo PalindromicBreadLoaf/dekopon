@@ -5,6 +5,7 @@
 #include "common/horizon_meminfo.h"
 
 #ifdef __SWITCH__
+#include <malloc.h>
 #include <switch.h>
 #endif
 
@@ -24,6 +25,10 @@ std::uint64_t GetHorizonMemoryTotal() {
     return total;
 }
 
+std::uint64_t GetHorizonHeapInUse() {
+    return mallinfo().uordblks;
+}
+
 #else
 
 std::uint64_t GetHorizonMemoryUsed() {
@@ -31,6 +36,10 @@ std::uint64_t GetHorizonMemoryUsed() {
 }
 
 std::uint64_t GetHorizonMemoryTotal() {
+    return 0;
+}
+
+std::uint64_t GetHorizonHeapInUse() {
     return 0;
 }
 

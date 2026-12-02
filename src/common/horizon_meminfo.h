@@ -11,5 +11,6 @@ namespace Common {
 // Process-wide memory accounting from the Horizon kernel.
 std::uint64_t GetHorizonMemoryUsed();
 std::uint64_t GetHorizonMemoryTotal();
+std::uint64_t GetHorizonHeapInUse();
 
 } // namespace Common
