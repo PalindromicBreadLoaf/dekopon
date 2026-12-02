@@ -6,12 +6,15 @@
 
 #include <array>
 #include <optional>
+#include <memory>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include <deko3d.h>
 #include "video_core/rasterizer_accelerated.h"
 #include "video_core/pica/regs_lighting.h"
 #include "video_core/renderer_deko3d/dk_disk_cache.h"
+#include "video_core/renderer_deko3d/dk_shader_worker.h"
 #include "video_core/renderer_deko3d/dk_scheduler.h"
 #include "video_core/renderer_deko3d/dk_shader.h"
 #include "video_core/renderer_deko3d/dk_texture_runtime.h"
@@ -99,6 +102,11 @@ private:
     const DkShader* GetFragmentShader();
     /// Decompiles the current PICA vertex shader to a DKSH.
     const DkShader* GetVertexShader();
+    const DkShader* InstallShader(ShaderCompiler::Stage stage, u64 hash,
+                                  const std::optional<std::vector<u8>>& dksh);
+    /// Installs whatever the worker has finished.
+    const DkShader* CollectShaders(
+        const std::unordered_map<u64, std::optional<DkShader>>& wanted_map, u64 wanted_hash);
     /// Bump-allocates a DKSH blob into the code arena and initialises `out`.
     bool UploadShaderCode(const std::vector<u8>& dksh, DkShader& out);
     void LoadDiskCache(u64 program_id, const std::atomic_bool& stop_loading,
@@ -162,6 +170,9 @@ private:
     std::unordered_map<u64, std::optional<DkShader>> fragment_shaders;
     // Decompiled vertex shaders keyed by PicaVSConfig hash.
     std::unordered_map<u64, std::optional<DkShader>> vertex_shaders;
+    std::unordered_set<u64> pending_fragment_shaders;
+    std::unordered_set<u64> pending_vertex_shaders;
+    std::unique_ptr<ShaderWorker> shader_worker;
     ShaderDiskCache disk_cache;
     std::vector<DkMemBlock> shader_code_arena;
     DkMemBlock shader_code_block = nullptr;

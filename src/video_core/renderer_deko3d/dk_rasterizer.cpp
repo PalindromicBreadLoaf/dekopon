@@ -133,6 +133,10 @@ RasterizerDeko3D::RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore&
         .is_vulkan = false,
     };
 
+    if (Settings::values.async_shader_compilation.GetValue()) {
+        shader_worker = std::make_unique<ShaderWorker>();
+    }
+
     LoadUberShader();
     CreateNullResources();
     SetupStaticDescriptors();
@@ -757,6 +761,15 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
         return it->second ? &*it->second : nullptr;
     }
 
+    if (shader_worker) {
+        if (const DkShader* shader = CollectShaders(fragment_shaders, hash)) {
+            return shader;
+        }
+        if (!pending_fragment_shaders.insert(hash).second) {
+            return nullptr;
+        }
+    }
+
     const std::string name = fmt::format("fs_{:016x}", hash);
     std::string source = "#version 460\n";
     Pica::Shader::Profile profile = fs_profile;
@@ -764,17 +777,14 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
     source += Pica::Shader::Generator::GLSL::GenerateFragmentShader(fs_config,
                                                                     Pica::Shader::UserConfig{},
                                                                     profile);
+    if (shader_worker) {
+        shader_worker->Enqueue(ShaderCompiler::Stage::Fragment, hash, std::move(source), name);
+        return nullptr;
+    }
     const auto dksh =
         ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment, source, name);
 
-    DkShader shader{};
-    if (!dksh || !UploadShaderCode(*dksh, shader)) {
-        fragment_shaders.emplace(hash, std::nullopt);
-        return nullptr;
-    }
-    disk_cache.Append(ShaderDiskCache::Stage::Fragment, hash, *dksh);
-    const auto result = fragment_shaders.emplace(hash, shader);
-    return &*result.first->second;
+    return InstallShader(ShaderCompiler::Stage::Fragment, hash, dksh);
 }
 
 const DkShader* RasterizerDeko3D::GetVertexShader() {
@@ -787,6 +797,15 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
         return it->second ? &*it->second : nullptr;
     }
 
+    if (shader_worker) {
+        if (const DkShader* shader = CollectShaders(vertex_shaders, hash)) {
+            return shader;
+        }
+        if (!pending_vertex_shaders.insert(hash).second) {
+            return nullptr;
+        }
+    }
+
     Generator::ExtraVSConfig extra{};
     extra.use_clip_planes = false;
     extra.use_geometry_shader = false;
@@ -797,23 +816,47 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
     const std::string body =
         Generator::GLSL::GenerateVertexShader(pica.vs_setup, config, extra);
 
-    DkShader shader{};
     if (body.empty()) {
+        pending_vertex_shaders.erase(hash);
         vertex_shaders.emplace(hash, std::nullopt);
         return nullptr;
     }
 
     const std::string name = fmt::format("vs_{:016x}", hash);
-    const std::string source = "#version 460\n" + body;
-    const auto dksh =
-        ShaderCompiler::CompileShader(ShaderCompiler::Stage::Vertex, source, name);
-    if (!dksh || !UploadShaderCode(*dksh, shader)) {
-        vertex_shaders.emplace(hash, std::nullopt);
+    std::string source = "#version 460\n" + body;
+    if (shader_worker) {
+        shader_worker->Enqueue(ShaderCompiler::Stage::Vertex, hash, std::move(source), name);
         return nullptr;
     }
-    disk_cache.Append(ShaderDiskCache::Stage::Vertex, hash, *dksh);
-    const auto result = vertex_shaders.emplace(hash, shader);
+    const auto dksh =
+        ShaderCompiler::CompileShader(ShaderCompiler::Stage::Vertex, source, name);
+    return InstallShader(ShaderCompiler::Stage::Vertex, hash, dksh);
+}
+
+const DkShader* RasterizerDeko3D::InstallShader(ShaderCompiler::Stage stage, u64 hash,
+                                                const std::optional<std::vector<u8>>& dksh) {
+    const bool vertex = stage == ShaderCompiler::Stage::Vertex;
+    auto& shaders = vertex ? vertex_shaders : fragment_shaders;
+    DkShader shader{};
+    if (!dksh || !UploadShaderCode(*dksh, shader)) {
+        shaders.emplace(hash, std::nullopt);
+        return nullptr;
+    }
+    disk_cache.Append(vertex ? ShaderDiskCache::Stage::Vertex : ShaderDiskCache::Stage::Fragment,
+                      hash, *dksh);
+    const auto result = shaders.insert_or_assign(hash, shader);
     return &*result.first->second;
+}
+
+const DkShader* RasterizerDeko3D::CollectShaders(
+    const std::unordered_map<u64, std::optional<DkShader>>& wanted_map, u64 wanted_hash) {
+    for (const auto& result : shader_worker->Collect()) {
+        const bool vertex = result.stage == ShaderCompiler::Stage::Vertex;
+        (vertex ? pending_vertex_shaders : pending_fragment_shaders).erase(result.hash);
+        InstallShader(result.stage, result.hash, result.dksh);
+    }
+    const auto it = wanted_map.find(wanted_hash);
+    return it != wanted_map.end() && it->second ? &*it->second : nullptr;
 }
 
 bool RasterizerDeko3D::SetupVertexArray() {

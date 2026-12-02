@@ -244,6 +244,8 @@ if (ENABLE_DEKO3D)
         renderer_deko3d/dk_shader.h
         renderer_deko3d/dk_shader_compiler.cpp
         renderer_deko3d/dk_shader_compiler.h
+        renderer_deko3d/dk_shader_worker.cpp
+        renderer_deko3d/dk_shader_worker.h
         renderer_deko3d/dk_texture_runtime.cpp
         renderer_deko3d/dk_texture_runtime.h
         renderer_deko3d/pica_to_dk.h
