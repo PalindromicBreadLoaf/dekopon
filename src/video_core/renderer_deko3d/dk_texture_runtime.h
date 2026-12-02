@@ -8,6 +8,7 @@
 #include <memory>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <fmt/format.h>
 #include "common/math_util.h"
 #include "common/vector_math.h"
@@ -16,6 +17,7 @@
 #include "video_core/rasterizer_cache/surface_base.h"
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_memory.h"
+#include "video_core/renderer_deko3d/dk_scheduler.h"
 
 namespace VideoCore {
 struct Material;
@@ -50,11 +52,28 @@ public:
     TextureRuntime(const TextureRuntime&) = delete;
     TextureRuntime& operator=(const TextureRuntime&) = delete;
 
-    /// Returns the removal threshold ticks for the garbage collector.
-    u32 RemoveThreshold();
+    [[nodiscard]] Scheduler& GetScheduler() noexcept {
+        return *scheduler;
+    }
+
+    u64 GetResourceTick() {
+        return scheduler->CurrentTick();
+    }
+    u64 GetResourceFreeTick() {
+        return scheduler->CompletedTick() + 1;
+    }
 
     /// Submits and waits for any pending GPU work.
     void Finish();
+
+    /// True once since the last call if a transfer, clear or blit was recorded.
+    bool ConsumeTransferDirty() noexcept {
+        return std::exchange(transfer_dirty, false);
+    }
+
+    void MarkRenderPending() noexcept {
+        render_pending = true;
+    }
 
     /// Returns true if the provided pixel format cannot be uploaded byte-for-byte.
     bool NeedsConversion(const Surface& surface) const;
@@ -95,31 +114,48 @@ public:
     }
 
 private:
-    /// A linear, ring-allocated CPU-visible buffer used for copy-engine uploads/downloads.
+    /// A ring-allocated CPU-visible buffer used for copy-engine uploads/downloads.
     struct StagingBuffer {
         DkMemBlock memblock = nullptr;
         u8* cpu_addr = nullptr;
         DkGpuAddr gpu_addr = 0;
         u32 size = 0;
-        u32 offset = 0;
+        bool cpu_cached = false;
+        FencedRing ring;
     };
 
-    /// Resets the transfer command buffer and returns it ready for recording.
+    /// Returns the shared command buffer for recording a transfer.
     DkCmdBuf TransferBegin();
-    /// Finishes the recorded transfer list, submits it and waits for completion.
-    void TransferSubmit();
+    void TransferEnd();
+    void FlushAndWait();
 
     void CreateStaging(StagingBuffer& buffer, u32 size);
     void EnsureStaging(StagingBuffer& buffer, u32 size);
 
+    bool CreateReinterpretResources();
+    bool ConvertD24S8ToRGBA8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+
+    struct ReinterpretResources {
+        DkMemBlock code = nullptr;
+        DkMemBlock data = nullptr;
+        u8* data_cpu = nullptr;
+        DkGpuAddr data_gpu = 0;
+        DkShader vertex{};
+        DkShader d24s8_to_rgba8{};
+        FencedRing ring;
+        bool attempted = false;
+        bool ready = false;
+    } reinterpret;
+
     DkDevice device;
     DkQueue queue;
+    std::unique_ptr<Scheduler> scheduler;
+    bool transfer_dirty = false;
+    bool render_pending = false;
 
+public:
     std::unique_ptr<MemoryPool> image_pool;
     std::unique_ptr<MemoryPool> data_pool;
-
-    DkMemBlock cmdbuf_memblock = nullptr;
-    DkCmdBuf transfer_cmdbuf = nullptr;
 
     StagingBuffer upload_buffer;
     StagingBuffer download_buffer;
@@ -153,6 +189,10 @@ public:
     /// Builds a default image view over the surface image.
     [[nodiscard]] DkImageView View(bool scaled = true, u32 level = 0) const noexcept;
 
+    [[nodiscard]] const DkImageDescriptor& SampleDescriptor() const noexcept {
+        return sample_descriptor;
+    }
+
     /// Uploads pixel data in staging to a rectangle region of the surface texture.
     void Upload(const VideoCore::BufferTextureCopy& upload, const VideoCore::StagingData& staging);
 
@@ -177,6 +217,8 @@ private:
     /// Blits between the scaled and unscaled images.
     void BlitScale(const VideoCore::TextureBlit& blit, bool up_scale);
 
+    void UpdateSampleDescriptor();
+
 private:
     TextureRuntime* runtime;
     FormatTuple tuple;
@@ -184,6 +226,7 @@ private:
     std::unique_ptr<DkImage> scaled_image;
     MemoryAllocation allocation;
     MemoryAllocation scaled_allocation;
+    DkImageDescriptor sample_descriptor{};
 };
 
 class Framebuffer : public VideoCore::FramebufferParams {

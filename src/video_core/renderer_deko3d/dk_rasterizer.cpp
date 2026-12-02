@@ -13,8 +13,13 @@
 #include <string>
 #include <fmt/format.h>
 #include "common/logging/log.h"
+#include "common/microprofile.h"
+#include "common/settings.h"
+#include "core/core.h"
+#include "core/loader/loader.h"
 #include "common/vector_math.h"
 #include "video_core/pica/pica_core.h"
+#include "video_core/pica/regs_external.h"
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_rasterizer.h"
 #include "video_core/renderer_deko3d/dk_shader_compiler.h"
@@ -25,19 +30,38 @@
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/shader_uniforms.h"
 
+MICROPROFILE_DEFINE(Deko3D_PrepareTextureUnits, "Deko3D", "PrepareTextureUnits", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_GetFragmentShader, "Deko3D", "GetFragmentShader", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_GetVertexShader, "Deko3D", "GetVertexShader", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_SetupVertexArray, "Deko3D", "SetupVertexArray", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_UploadUniforms, "Deko3D", "UploadUniforms", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_UpdateTextureDescriptors, "Deko3D", "UpdateTextureDescriptors", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_SyncFixedState, "Deko3D", "SyncFixedState", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Framebuffer, "Deko3D", "Framebuffer", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Record, "Deko3D", "Record", MP_RGB(100, 160, 220));
+
 namespace Deko3D {
 
 namespace {
 
-constexpr u32 CmdBufSize = 512 * 1024;
 constexpr u32 StreamBufferSize = 8 * 1024 * 1024;
-constexpr u32 UniformBufferSize = 1 * 1024 * 1024;
+constexpr u32 UniformBufferSize = 2 * 1024 * 1024;
 constexpr u32 TextureBufferSize = 2 * 1024 * 1024;
 constexpr u32 ShaderCodeBlockSize = 1 * 1024 * 1024;
 
 using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
 
 using VideoCore::SurfaceType;
+
+DkVtxAttribState MakeAttrib(u32 buffer, u32 offset, DkVtxAttribSize size, DkVtxAttribType type) {
+    DkVtxAttribState attrib;
+    std::memset(&attrib, 0, sizeof(attrib));
+    attrib.bufferId = buffer;
+    attrib.offset = offset;
+    attrib.size = size;
+    attrib.type = type;
+    return attrib;
+}
 
 DkVtxAttribSize AttribSize(u32 components) {
     switch (components) {
@@ -54,7 +78,7 @@ DkVtxAttribSize AttribSize(u32 components) {
 
 } // Anonymous namespace
 
-void RasterizerDeko3D::StreamBuffer::Create(DkDevice device, u32 bytes) {
+void RasterizerDeko3D::StreamBuffer::Create(DkDevice device, Scheduler& scheduler, u32 bytes) {
     size = AlignUp(bytes, DK_MEMBLOCK_ALIGNMENT);
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, device, size);
@@ -62,8 +86,7 @@ void RasterizerDeko3D::StreamBuffer::Create(DkDevice device, u32 bytes) {
     memblock = dkMemBlockCreate(&maker);
     cpu_addr = static_cast<u8*>(dkMemBlockGetCpuAddr(memblock));
     gpu_addr = dkMemBlockGetGpuAddr(memblock);
-    head = 0;
-    last_map = 0;
+    ring.Init(scheduler, size);
 }
 
 void RasterizerDeko3D::StreamBuffer::Destroy() {
@@ -73,67 +96,38 @@ void RasterizerDeko3D::StreamBuffer::Destroy() {
     }
 }
 
-u8* RasterizerDeko3D::StreamBuffer::Map(u32 bytes, u32 alignment, u32& out_offset,
-                                       bool* out_wrapped) {
-    head = AlignUp(head, alignment);
-    bool wrapped = false;
-    if (head + bytes > size) {
-        head = 0;
-        wrapped = true;
-    }
-    if (out_wrapped != nullptr) {
-        *out_wrapped = wrapped;
-    }
-    last_map = head;
-    out_offset = head;
-    return cpu_addr + head;
-}
-
-void RasterizerDeko3D::StreamBuffer::Commit(u32 used) {
-    head = last_map + used;
-}
-
 RasterizerDeko3D::RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore& pica,
                                    VideoCore::CustomTexManager& custom_tex_manager,
                                    VideoCore::RendererBase& renderer, DkDevice device_,
                                    DkQueue queue_, TextureRuntime& runtime_)
     : VideoCore::RasterizerAccelerated{memory, pica}, device{device_}, queue{queue_},
-      runtime{runtime_}, res_cache{memory, custom_tex_manager, runtime_, regs, renderer} {
+      runtime{runtime_}, scheduler{runtime_.GetScheduler()},
+      res_cache{memory, custom_tex_manager, runtime_, regs, renderer} {
 
+    stream_buffer.Create(device, scheduler, StreamBufferSize);
+    uniform_buffer.Create(device, scheduler, UniformBufferSize);
+    texture_buffer.Create(device, scheduler, TextureBufferSize);
+    texture_lf_buffer.Create(device, scheduler, TextureBufferSize);
+
+    const u32 image_bytes = NumImageDescriptors * static_cast<u32>(sizeof(DkImageDescriptor));
+    const u32 sampler_bytes =
+        NumSamplerDescriptors * static_cast<u32>(sizeof(DkSamplerDescriptor));
     DkMemBlockMaker maker;
-    dkMemBlockMakerDefaults(&maker, device, CmdBufSize);
-    maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-    cmdbuf_memblock = dkMemBlockCreate(&maker);
-
-    DkCmdBufMaker cmdbuf_maker;
-    dkCmdBufMakerDefaults(&cmdbuf_maker, device);
-    cmdbuf = dkCmdBufCreate(&cmdbuf_maker);
-    dkCmdBufAddMemory(cmdbuf, cmdbuf_memblock, 0, CmdBufSize);
-
-    stream_buffer.Create(device, StreamBufferSize);
-    uniform_buffer.Create(device, UniformBufferSize);
-    texture_buffer.Create(device, TextureBufferSize);
-    texture_lf_buffer.Create(device, TextureBufferSize);
-
-    const u32 descriptor_size =
-        AlignUp(NumImageDescriptors * static_cast<u32>(sizeof(DkImageDescriptor)) +
-                    NumSamplerDescriptors * static_cast<u32>(sizeof(DkSamplerDescriptor)),
-                DK_MEMBLOCK_ALIGNMENT);
-    dkMemBlockMakerDefaults(&maker, device, descriptor_size);
+    dkMemBlockMakerDefaults(&maker, device,
+                            AlignUp(image_bytes + sampler_bytes, DK_MEMBLOCK_ALIGNMENT));
     maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
     descriptor_memblock = dkMemBlockCreate(&maker);
     auto* const descriptor_base = static_cast<u8*>(dkMemBlockGetCpuAddr(descriptor_memblock));
     image_descriptors = reinterpret_cast<DkImageDescriptor*>(descriptor_base);
-    sampler_descriptors = reinterpret_cast<DkSamplerDescriptor*>(
-        descriptor_base + NumImageDescriptors * sizeof(DkImageDescriptor));
+    sampler_descriptors = reinterpret_cast<DkSamplerDescriptor*>(descriptor_base + image_bytes);
     image_descriptor_set = dkMemBlockGetGpuAddr(descriptor_memblock);
-    sampler_descriptor_set =
-        image_descriptor_set + NumImageDescriptors * sizeof(DkImageDescriptor);
+    sampler_descriptor_set = image_descriptor_set + image_bytes;
+    image_slot_ring.Init(scheduler, NumImageDescriptors - FirstDynamicImageSlot);
 
     fs_profile = Pica::Shader::Profile{
         .has_separable_shaders = true,
         .has_blend_minmax_factor = true,
-        .has_minus_one_to_one_range = true,
+        .has_minus_one_to_one_range = false,
         .has_logic_op = true,
         .is_vulkan = false,
     };
@@ -141,12 +135,11 @@ RasterizerDeko3D::RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore&
     LoadUberShader();
     CreateNullResources();
     SetupStaticDescriptors();
+
 }
 
 RasterizerDeko3D::~RasterizerDeko3D() {
-    if (queue != nullptr) {
-        dkQueueWaitIdle(queue);
-    }
+    scheduler.Finish();
     stream_buffer.Destroy();
     uniform_buffer.Destroy();
     texture_buffer.Destroy();
@@ -159,12 +152,6 @@ RasterizerDeko3D::~RasterizerDeko3D() {
     }
     for (DkMemBlock block : shader_code_arena) {
         dkMemBlockDestroy(block);
-    }
-    if (cmdbuf != nullptr) {
-        dkCmdBufDestroy(cmdbuf);
-    }
-    if (cmdbuf_memblock != nullptr) {
-        dkMemBlockDestroy(cmdbuf_memblock);
     }
 }
 
@@ -251,6 +238,15 @@ void RasterizerDeko3D::CreateNullResources() {
 }
 
 void RasterizerDeko3D::SetupStaticDescriptors() {
+    DkSampler sampler;
+    dkSamplerDefaults(&sampler);
+    sampler.minFilter = DkFilter_Nearest;
+    sampler.magFilter = DkFilter_Nearest;
+    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
+    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
+    dkSamplerDescriptorInitialize(&sampler_descriptors[GenericSampler], &sampler);
+
     // Buffer-texture descriptors over the whole LUT streams.
     const auto make_buffer_desc = [&](u32 slot, const StreamBuffer& buffer, DkImageFormat format,
                                       u32 texel_bytes) {
@@ -268,42 +264,45 @@ void RasterizerDeko3D::SetupStaticDescriptors() {
         dkImageViewDefaults(&view, &image);
         dkImageDescriptorInitialize(&image_descriptors[slot], &view, false, false);
     };
-    make_buffer_desc(3, texture_lf_buffer, DkImageFormat_RG32_Float, 8);
-    make_buffer_desc(4, texture_buffer, DkImageFormat_RG32_Float, 8);
-    make_buffer_desc(5, texture_buffer, DkImageFormat_RGBA32_Float, 16);
+    make_buffer_desc(LutLfImageSlot, texture_lf_buffer, DkImageFormat_RG32_Float, 8);
+    make_buffer_desc(LutRgImageSlot, texture_buffer, DkImageFormat_RG32_Float, 8);
+    make_buffer_desc(LutRgbaImageSlot, texture_buffer, DkImageFormat_RGBA32_Float, 16);
+
+    DkImageView null_view;
+    dkImageViewDefaults(&null_view, &null_2d_image);
+    dkImageDescriptorInitialize(&image_descriptors[NullImageSlot], &null_view, false, false);
 
     // TODO: Wire cube textures
     DkImageView cube_view;
     dkImageViewDefaults(&cube_view, &null_cube_image);
-    dkImageDescriptorInitialize(&image_descriptors[6], &cube_view, false, false);
-
-    // Generic sampler used for the LUT buffers.
-    DkSampler sampler;
-    dkSamplerDefaults(&sampler);
-    sampler.minFilter = DkFilter_Nearest;
-    sampler.magFilter = DkFilter_Nearest;
-    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
-    dkSamplerDescriptorInitialize(&sampler_descriptors[GenericSampler], &sampler);
+    dkImageDescriptorInitialize(&image_descriptors[NullCubeImageSlot], &cube_view, false, false);
 }
 
 void RasterizerDeko3D::TickFrame() {
     res_cache.TickFrame();
 }
 
-DkCmdBuf RasterizerDeko3D::BeginCmd() {
-    dkCmdBufClear(cmdbuf);
-    dkCmdBufAddMemory(cmdbuf, cmdbuf_memblock, 0, CmdBufSize);
-    return cmdbuf;
-}
-
-void RasterizerDeko3D::SubmitCmd() {
-    dkQueueSubmitCommands(queue, dkCmdBufFinishList(cmdbuf));
-    dkQueueWaitIdle(queue);
+u8* RasterizerDeko3D::MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32& out_offset,
+                                bool* out_wrapped) {
+    if (bytes > buf.size) {
+        LOG_ERROR(Render, "deko3d: stream map of {} bytes exceeds buffer size {}", bytes,
+                  buf.size);
+        out_offset = 0;
+        return nullptr;
+    }
+    bool wrapped = false;
+    out_offset = buf.ring.Allocate(bytes, alignment, &wrapped);
+    if (wrapped && &buf == &uniform_buffer) {
+        uniforms_stale = true;
+    }
+    if (out_wrapped != nullptr) {
+        *out_wrapped = wrapped;
+    }
+    return buf.cpu_addr + out_offset;
 }
 
 void RasterizerDeko3D::SyncFixedState() {
+    MICROPROFILE_SCOPE(Deko3D_SyncFixedState);
     const bool is_flipped = regs.framebuffer.framebuffer.IsFlipped();
 
     dkRasterizerStateDefaults(&rasterizer_state);
@@ -312,8 +311,10 @@ void RasterizerDeko3D::SyncFixedState() {
 
     const auto& output_merger = regs.framebuffer.output_merger;
     dkColorStateDefaults(&color_state);
-    dkColorStateSetBlendEnable(&color_state, 0, output_merger.alphablend_enable != 0);
-    color_state.logicOp = PicaToDk::LogicOp(output_merger.logic_op);
+    const bool blend_enable = output_merger.alphablend_enable != 0;
+    dkColorStateSetBlendEnable(&color_state, 0, blend_enable);
+    color_state.logicOp =
+        blend_enable ? DkLogicOp_Copy : PicaToDk::LogicOp(output_merger.logic_op);
 
     const u32 color_mask = regs.framebuffer.framebuffer.allow_color_write != 0
                                ? (output_merger.depth_color_mask >> 8) & 0xF
@@ -364,31 +365,131 @@ void RasterizerDeko3D::SyncFixedState() {
                              : 0;
 }
 
-void RasterizerDeko3D::SyncTextureUnits() {
+void RasterizerDeko3D::PrepareTextureUnits() {
+    MICROPROFILE_SCOPE(Deko3D_PrepareTextureUnits);
     const auto pica_textures = regs.texturing.GetTextures();
     for (u32 unit = 0; unit < pica_textures.size(); ++unit) {
         const auto& texture = pica_textures[unit];
         if (!texture.enabled) {
-            DkImageView view;
-            dkImageViewDefaults(&view, &null_2d_image);
-            dkImageDescriptorInitialize(&image_descriptors[unit], &view, false, false);
-            sampler_descriptors[unit] = sampler_descriptors[GenericSampler];
+            texture_units[unit].image = nullptr;
             continue;
         }
 
-        Surface& surface = res_cache.GetTextureSurface(texture);
-        Sampler& sampler = res_cache.GetSampler(texture.config);
-        if (surface.Image() == nullptr) {
-            DkImageView view;
-            dkImageViewDefaults(&view, &null_2d_image);
-            dkImageDescriptorInitialize(&image_descriptors[unit], &view, false, false);
-        } else {
-            const DkImageView view = surface.View();
-            dkImageDescriptorInitialize(&image_descriptors[unit], &view, false, false);
-        }
-        sampler_descriptors[unit] = sampler.Descriptor();
+        const Surface& surface = res_cache.GetTextureSurface(texture);
+        TextureUnitRefs& refs = texture_units[unit];
+        refs.image = surface.Image();
+        refs.descriptor = surface.SampleDescriptor();
+        refs.sampler = res_cache.GetSampler(texture.config).Descriptor();
     }
 }
+
+u32 RasterizerDeko3D::SamplerSlot(const DkSamplerDescriptor& sampler, bool& written) {
+    SamplerKey key;
+    std::memcpy(key.data(), &sampler, sizeof(key));
+    if (const auto it = sampler_slots.find(key); it != sampler_slots.end()) {
+        return it->second;
+    }
+    if (next_sampler_slot >= NumSamplerDescriptors) {
+        scheduler.Finish();
+        sampler_slots.clear();
+        next_sampler_slot = GenericSampler + 1;
+        for (auto& binding : unit_bindings) {
+            binding.valid = false;
+        }
+    }
+    const u32 slot = next_sampler_slot++;
+    sampler_descriptors[slot] = sampler;
+    sampler_slots.emplace(key, slot);
+    written = true;
+    return slot;
+}
+
+bool RasterizerDeko3D::UpdateTextureDescriptors() {
+    MICROPROFILE_SCOPE(Deko3D_UpdateTextureDescriptors);
+    bool written = false;
+    for (u32 unit = 0; unit < texture_units.size(); ++unit) {
+        UnitBinding& binding = unit_bindings[unit];
+        const TextureUnitRefs& refs = texture_units[unit];
+        if (refs.image == nullptr) {
+            binding.image_slot = NullImageSlot;
+            binding.sampler_slot = GenericSampler;
+            binding.valid = false;
+            continue;
+        }
+
+        binding.sampler_slot = SamplerSlot(refs.sampler, written);
+        const DkImageDescriptor& descriptor = refs.descriptor;
+        if (binding.valid &&
+            std::memcmp(&binding.descriptor, &descriptor, sizeof(descriptor)) == 0) {
+            continue;
+        }
+
+        bool wrapped = false;
+        const u32 slot = FirstDynamicImageSlot + image_slot_ring.Allocate(1, 1, &wrapped);
+        if (wrapped) {
+            for (auto& other : unit_bindings) {
+                if (&other != &binding && other.image_slot >= FirstDynamicImageSlot) {
+                    other.valid = false;
+                }
+            }
+        }
+        image_descriptors[slot] = descriptor;
+        binding.descriptor = descriptor;
+        binding.image_slot = slot;
+        binding.valid = true;
+        written = true;
+    }
+
+    for (u32 unit = 0; unit < texture_units.size(); ++unit) {
+        UnitBinding& binding = unit_bindings[unit];
+        if (texture_units[unit].image != nullptr && !binding.valid) {
+            const u32 slot = FirstDynamicImageSlot + image_slot_ring.Allocate(1, 1);
+            binding.descriptor = texture_units[unit].descriptor;
+            image_descriptors[slot] = binding.descriptor;
+            binding.image_slot = slot;
+            binding.valid = true;
+            written = true;
+        }
+    }
+    return written;
+}
+
+void RasterizerDeko3D::TouchPersistentData() {
+    const u64 tick = scheduler.CurrentTick();
+    if (touched_tick == tick) {
+        return;
+    }
+    touched_tick = tick;
+    for (const UnitBinding& binding : unit_bindings) {
+        if (binding.valid) {
+            image_slot_ring.Touch(binding.image_slot - FirstDynamicImageSlot, 1);
+        }
+    }
+    for (const u32 offset : uniform_offsets) {
+        if (offset != NoOffset) {
+            uniform_buffer.ring.Touch(offset, 1);
+        }
+    }
+    for (const u32 offset : lut_lf_offsets) {
+        if (offset != NoOffset) {
+            texture_lf_buffer.ring.Touch(offset, 256 * sizeof(Common::Vec2f));
+        }
+    }
+    for (const u32 offset : lut_offsets) {
+        if (offset != NoOffset) {
+            texture_buffer.ring.Touch(offset, 256 * sizeof(Common::Vec4f));
+        }
+    }
+}
+
+void RasterizerDeko3D::InvalidateBoundState() {
+    bound_state_valid = false;
+    bound_color.reset();
+    bound_depth.reset();
+    bound_vsh = nullptr;
+    bound_fsh = nullptr;
+}
+
 
 void RasterizerDeko3D::SyncAndUploadLUTsLF() {
     constexpr std::size_t max_size =
@@ -401,8 +502,11 @@ void RasterizerDeko3D::SyncAndUploadLUTsLF() {
 
     u32 offset = 0;
     bool wrapped = false;
-    u8* buffer =
-        texture_lf_buffer.Map(static_cast<u32>(max_size), sizeof(Common::Vec4f), offset, &wrapped);
+    u8* buffer = MapStream(texture_lf_buffer, static_cast<u32>(max_size), sizeof(Common::Vec4f),
+                           offset, &wrapped);
+    if (buffer == nullptr) {
+        return;
+    }
     if (wrapped) {
         // The old texel offsets are about to be overwritten.
         pica.lighting.lut_dirty = pica.lighting.LutAllDirty;
@@ -421,6 +525,7 @@ void RasterizerDeko3D::SyncAndUploadLUTsLF() {
         }
         fs_data.lighting_lut_offset[index / 4][index % 4] =
             static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
+        lut_lf_offsets[index] = offset + static_cast<u32>(bytes_used);
         fs_data_dirty = true;
         bytes_used += source_lut.size() * sizeof(Common::Vec2f);
     }
@@ -431,12 +536,12 @@ void RasterizerDeko3D::SyncAndUploadLUTsLF() {
             new_data[i] = {pica.fog.lut[i].ToFloat(), pica.fog.lut[i].DiffToFloat()};
         }
         fs_data.fog_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
+        lut_lf_offsets.back() = offset + static_cast<u32>(bytes_used);
         fs_data_dirty = true;
         bytes_used += pica.fog.lut.size() * sizeof(Common::Vec2f);
         pica.fog.lut_dirty = false;
     }
-
-    texture_lf_buffer.Commit(static_cast<u32>(bytes_used));
+    texture_lf_buffer.ring.Trim(offset, static_cast<u32>(bytes_used));
 }
 
 void RasterizerDeko3D::SyncAndUploadLUTs() {
@@ -451,32 +556,37 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
 
     u32 offset = 0;
     bool wrapped = false;
-    u8* buffer =
-        texture_buffer.Map(static_cast<u32>(max_size), sizeof(Common::Vec4f), offset, &wrapped);
+    u8* buffer = MapStream(texture_buffer, static_cast<u32>(max_size), sizeof(Common::Vec4f),
+                           offset, &wrapped);
+    if (buffer == nullptr) {
+        return;
+    }
     if (wrapped) {
         pica.proctex.table_dirty = pica.proctex.TableAllDirty;
     }
     std::size_t bytes_used = 0;
 
     const auto sync_value_lut =
-        [&](const std::array<Pica::PicaCore::ProcTex::ValueEntry, 128>& lut, int& lut_offset) {
+        [&](const std::array<Pica::PicaCore::ProcTex::ValueEntry, 128>& lut, int& lut_offset,
+            u32& live_offset) {
             auto* new_data = reinterpret_cast<Common::Vec2f*>(buffer + bytes_used);
             for (u32 i = 0; i < lut.size(); ++i) {
                 new_data[i] = {lut[i].ToFloat(), lut[i].DiffToFloat()};
             }
             lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec2f));
+            live_offset = offset + static_cast<u32>(bytes_used);
             fs_data_dirty = true;
             bytes_used += lut.size() * sizeof(Common::Vec2f);
         };
 
     if (pica.proctex.noise_lut_dirty) {
-        sync_value_lut(proctex.noise_table, fs_data.proctex_noise_lut_offset);
+        sync_value_lut(proctex.noise_table, fs_data.proctex_noise_lut_offset, lut_offsets[0]);
     }
     if (pica.proctex.color_map_dirty) {
-        sync_value_lut(proctex.color_map_table, fs_data.proctex_color_map_offset);
+        sync_value_lut(proctex.color_map_table, fs_data.proctex_color_map_offset, lut_offsets[1]);
     }
     if (pica.proctex.alpha_map_dirty) {
-        sync_value_lut(proctex.alpha_map_table, fs_data.proctex_alpha_map_offset);
+        sync_value_lut(proctex.alpha_map_table, fs_data.proctex_alpha_map_offset, lut_offsets[2]);
     }
 
     if (pica.proctex.lut_dirty) {
@@ -485,6 +595,7 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
             new_data[i] = proctex.color_table[i].ToVector() / 255.0f;
         }
         fs_data.proctex_lut_offset = static_cast<int>((offset + bytes_used) / sizeof(Common::Vec4f));
+        lut_offsets[3] = offset + static_cast<u32>(bytes_used);
         fs_data_dirty = true;
         bytes_used += proctex.color_table.size() * sizeof(Common::Vec4f);
     }
@@ -495,12 +606,13 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
         }
         fs_data.proctex_diff_lut_offset =
             static_cast<int>((offset + bytes_used) / sizeof(Common::Vec4f));
+        lut_offsets[4] = offset + static_cast<u32>(bytes_used);
         fs_data_dirty = true;
         bytes_used += proctex.color_diff_table.size() * sizeof(Common::Vec4f);
     }
 
     pica.proctex.table_dirty = 0;
-    texture_buffer.Commit(static_cast<u32>(bytes_used));
+    texture_buffer.ring.Trim(offset, static_cast<u32>(bytes_used));
 }
 
 bool RasterizerDeko3D::CanSpecialize(const Pica::Shader::FSConfig& config) {
@@ -540,7 +652,54 @@ bool RasterizerDeko3D::UploadShaderCode(const std::vector<u8>& dksh, DkShader& o
     return true;
 }
 
+void RasterizerDeko3D::LoadDefaultDiskResources(
+    const std::atomic_bool& stop_loading, const VideoCore::DiskResourceLoadCallback& callback) {
+    u64 program_id = 0;
+    if (Core::System::GetInstance().GetAppLoader().ReadProgramId(program_id) ==
+        Loader::ResultStatus::Success) {
+        LoadDiskCache(program_id, stop_loading, callback);
+    }
+}
+
+void RasterizerDeko3D::SwitchDiskResources(u64 title_id) {
+    const std::atomic_bool stop_loading = false;
+    LoadDiskCache(title_id, stop_loading, switch_disk_resources_callback);
+}
+
+void RasterizerDeko3D::LoadDiskCache(u64 program_id, const std::atomic_bool& stop_loading,
+                                     const VideoCore::DiskResourceLoadCallback& callback) {
+    if (!Settings::values.use_disk_shader_cache.GetValue()) {
+        return;
+    }
+    if (callback) {
+        callback(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
+    }
+    const auto entries = disk_cache.Open(program_id);
+    std::size_t loaded = 0;
+    for (const auto& entry : entries) {
+        if (stop_loading) {
+            break;
+        }
+        auto& shaders = entry.stage == ShaderDiskCache::Stage::Vertex ? vertex_shaders
+                                                                       : fragment_shaders;
+        if (shaders.contains(entry.hash)) {
+            continue;
+        }
+        DkShader shader{};
+        if (UploadShaderCode(entry.dksh, shader)) {
+            shaders.emplace(entry.hash, shader);
+            ++loaded;
+        }
+    }
+    LOG_INFO(Render, "deko3d: loaded {} of {} cached shaders for {:016X}", loaded,
+             entries.size(), program_id);
+    if (callback) {
+        callback(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
+    }
+}
+
 const DkShader* RasterizerDeko3D::GetFragmentShader() {
+    MICROPROFILE_SCOPE(Deko3D_GetFragmentShader);
     Pica::Shader::FSConfig fs_config{regs};
     fs_config.Canonicalize(fs_profile);
     if (!CanSpecialize(fs_config)) {
@@ -565,11 +724,13 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
         fragment_shaders.emplace(hash, std::nullopt);
         return nullptr;
     }
+    disk_cache.Append(ShaderDiskCache::Stage::Fragment, hash, *dksh);
     const auto result = fragment_shaders.emplace(hash, shader);
     return &*result.first->second;
 }
 
 const DkShader* RasterizerDeko3D::GetVertexShader() {
+    MICROPROFILE_SCOPE(Deko3D_GetVertexShader);
     namespace Generator = Pica::Shader::Generator;
 
     Generator::PicaVSConfig config{regs, pica.vs_setup};
@@ -602,11 +763,13 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
         vertex_shaders.emplace(hash, std::nullopt);
         return nullptr;
     }
+    disk_cache.Append(ShaderDiskCache::Stage::Vertex, hash, *dksh);
     const auto result = vertex_shaders.emplace(hash, shader);
     return &*result.first->second;
 }
 
 bool RasterizerDeko3D::SetupVertexArray() {
+    MICROPROFILE_SCOPE(Deko3D_SetupVertexArray);
     const auto& vertex_attributes = regs.pipeline.vertex_attributes;
     const PAddr base_address = vertex_attributes.GetPhysicalBaseAddress();
     const u32 vs_input_index_min = vertex_info.vs_input_index_min;
@@ -644,12 +807,9 @@ bool RasterizerDeko3D::SetupVertexArray() {
             const u32 input_reg = regs.vs.GetRegisterForAttribute(attribute_index);
             const auto format = vertex_attributes.GetFormat(attribute_index);
 
-            accel_attribs[input_reg] = {binding,
-                                        0,
-                                        offset,
-                                        PicaToDk::VertexAttribSize(format, size),
-                                        PicaToDk::VertexAttribType(format),
-                                        0};
+            accel_attribs[input_reg] =
+                MakeAttrib(binding, offset, PicaToDk::VertexAttribSize(format, size),
+                           PicaToDk::VertexAttribType(format));
             accel_enabled_attribs[input_reg] = true;
             offset += vertex_attributes.GetStride(attribute_index);
         }
@@ -665,9 +825,11 @@ bool RasterizerDeko3D::SetupVertexArray() {
         }
 
         u32 buffer_offset = 0;
-        u8* dst = stream_buffer.Map(data_size, 4, buffer_offset);
+        u8* dst = MapStream(stream_buffer, data_size, 4, buffer_offset);
+        if (dst == nullptr) {
+            return false;
+        }
         std::memcpy(dst, src_ref.GetPtr(), data_size);
-        stream_buffer.Commit(data_size);
 
         accel_buffers[binding] = {loader.byte_count, 0};
         accel_buffer_addrs[binding] = stream_buffer.gpu_addr + buffer_offset;
@@ -686,7 +848,10 @@ void RasterizerDeko3D::SetupFixedAttribs() {
     static constexpr Common::Vec4f default_attrib{0.f, 0.f, 0.f, 1.f};
     const u32 max_bytes = 16 * static_cast<u32>(sizeof(Common::Vec4f));
     u32 buffer_offset = 0;
-    u8* base = stream_buffer.Map(max_bytes, sizeof(Common::Vec4f), buffer_offset);
+    u8* base = MapStream(stream_buffer, max_bytes, sizeof(Common::Vec4f), buffer_offset);
+    if (base == nullptr) {
+        return;
+    }
     std::memcpy(base, default_attrib.AsArray(), sizeof(Common::Vec4f));
 
     u32 offset = sizeof(Common::Vec4f);
@@ -703,7 +868,7 @@ void RasterizerDeko3D::SetupFixedAttribs() {
                                  attr.w.ToFloat32()};
         std::memcpy(base + offset, data.data(), sizeof(data));
 
-        accel_attribs[reg] = {binding, 0, offset, DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0};
+        accel_attribs[reg] = MakeAttrib(binding, offset, DkVtxAttribSize_4x32, DkVtxAttribType_Float);
         accel_enabled_attribs[reg] = true;
         offset += static_cast<u32>(sizeof(data));
     }
@@ -711,11 +876,10 @@ void RasterizerDeko3D::SetupFixedAttribs() {
     // Any attribute the shader might read but nothing provides reads the default value.
     for (u32 i = 0; i < 16; ++i) {
         if (!accel_enabled_attribs[i]) {
-            accel_attribs[i] = {binding, 0, 0, DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0};
+            accel_attribs[i] = MakeAttrib(binding, 0, DkVtxAttribSize_4x32, DkVtxAttribType_Float);
         }
     }
-
-    stream_buffer.Commit(offset);
+    stream_buffer.ring.Trim(buffer_offset, offset);
 
     accel_buffers[binding] = {offset, 1};
     accel_buffer_addrs[binding] = stream_buffer.gpu_addr + buffer_offset;
@@ -723,28 +887,34 @@ void RasterizerDeko3D::SetupFixedAttribs() {
     ++accel_binding_count;
 }
 
-void RasterizerDeko3D::SetupIndexArray() {
+bool RasterizerDeko3D::SetupIndexArray() {
     const bool index_u16 = regs.pipeline.index_array.format != 0;
     const u32 index_size = index_u16 ? 2 : 1;
     const u32 bytes = regs.pipeline.num_vertices * index_size;
 
     const u8* src = memory.GetPhysicalPointer(
         regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() + regs.pipeline.index_array.offset);
+    if (src == nullptr) {
+        return false;
+    }
 
     u32 offset = 0;
-    u8* dst = stream_buffer.Map(bytes, 4, offset);
+    u8* dst = MapStream(stream_buffer, bytes, 4, offset);
+    if (dst == nullptr) {
+        return false;
+    }
     std::memcpy(dst, src, bytes);
-    stream_buffer.Commit(bytes);
 
     accel_index_addr = stream_buffer.gpu_addr + offset;
     accel_index_format = index_u16 ? DkIdxFormat_Uint16 : DkIdxFormat_Uint8;
+    return true;
 }
 
 bool RasterizerDeko3D::AccelerateDrawBatch(bool is_indexed) {
-    if (!shaders_ok || regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
+    if (!shaders_ok) {
         return false;
     }
-    if (regs.pipeline.triangle_topology == Pica::PipelineRegs::TriangleTopology::Shader) {
+    if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         return false;
     }
     accel_topology = PicaToDk::PrimitiveTopology(regs.pipeline.triangle_topology);
@@ -762,7 +932,9 @@ bool RasterizerDeko3D::AccelerateDrawBatch(bool is_indexed) {
         return false;
     }
     if (is_indexed) {
-        SetupIndexArray();
+        if (!SetupIndexArray()) {
+            return false;
+        }
     }
 
     Draw(true, is_indexed);
@@ -777,9 +949,56 @@ void RasterizerDeko3D::DrawTriangles() {
     vertex_batch.clear();
 }
 
+void RasterizerDeko3D::UploadUniforms(bool accelerate) {
+    MICROPROFILE_SCOPE(Deko3D_UploadUniforms);
+    const bool sync_vs_pica = accelerate && pica.vs_setup.uniforms_dirty;
+    if (!sync_vs_pica && !vs_data_dirty && !fs_data_dirty && !uniforms_stale) {
+        return;
+    }
+
+    constexpr u32 VsPicaSize =
+        AlignUp(sizeof(Pica::Shader::Generator::VSPicaUniformData), DK_UNIFORM_BUF_ALIGNMENT);
+    constexpr u32 VsSize = AlignUp(sizeof(vs_data), DK_UNIFORM_BUF_ALIGNMENT);
+    constexpr u32 FsSize = AlignUp(sizeof(fs_data), DK_UNIFORM_BUF_ALIGNMENT);
+
+    u32 offset = 0;
+    u8* const base = MapStream(uniform_buffer, VsPicaSize + VsSize + FsSize,
+                               DK_UNIFORM_BUF_ALIGNMENT, offset);
+    const bool all = std::exchange(uniforms_stale, false);
+    u32 used = 0;
+
+    if (vs_data_dirty || all) {
+        std::memcpy(base + used, &vs_data, sizeof(vs_data));
+        uniform_offsets[1] = offset + used;
+        vs_data_addr = uniform_buffer.gpu_addr + offset + used;
+        vs_data_dirty = false;
+        used += VsSize;
+    }
+    if (fs_data_dirty || all) {
+        std::memcpy(base + used, &fs_data, sizeof(fs_data));
+        uniform_offsets[2] = offset + used;
+        fs_data_addr = uniform_buffer.gpu_addr + offset + used;
+        fs_data_dirty = false;
+        used += FsSize;
+    }
+    if (sync_vs_pica || all) {
+        Pica::Shader::Generator::VSPicaUniformData vs_pica;
+        vs_pica.SetFromRegs(pica.vs_setup);
+        std::memcpy(base + used, &vs_pica, sizeof(vs_pica));
+        uniform_offsets[0] = offset + used;
+        vs_pica_addr = uniform_buffer.gpu_addr + offset + used;
+        pica.vs_setup.uniforms_dirty = false;
+        used += VsPicaSize;
+    }
+    uniform_buffer.ring.Trim(offset, used);
+}
+
 void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     if (!shaders_ok) {
         return;
+    }
+    if (scheduler.ShouldFlush()) {
+        scheduler.Flush();
     }
 
     SyncDrawUniforms();
@@ -802,7 +1021,10 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         (write_depth_fb || regs.framebuffer.output_merger.depth_test_enable != 0 ||
          (has_stencil && depth_stencil_state.stencilTestEnable));
 
-    auto fb_helper = res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb);
+    auto fb_helper = [&] {
+        MICROPROFILE_SCOPE(Deko3D_Framebuffer);
+        return res_cache.GetFramebufferSurfaces(using_color_fb, using_depth_fb);
+    }();
     Framebuffer* framebuffer = fb_helper.Framebuffer();
     const bool has_color = framebuffer->HasAttachment(SurfaceType::Color);
     const bool has_depth = framebuffer->HasAttachment(SurfaceType::Depth);
@@ -810,14 +1032,17 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         return;
     }
 
-    const auto scissor = fb_helper.Scissor();
-    fs_data.scissor_x1 = scissor.left;
-    fs_data.scissor_x2 = scissor.right;
-    fs_data.scissor_y1 = scissor.bottom;
-    fs_data.scissor_y2 = scissor.top;
-    fs_data_dirty = true;
+    const auto [scissor_x1, scissor_y2, scissor_x2, scissor_y1] = fb_helper.Scissor();
+    if (fs_data.scissor_x1 != scissor_x1 || fs_data.scissor_x2 != scissor_x2 ||
+        fs_data.scissor_y1 != scissor_y1 || fs_data.scissor_y2 != scissor_y2) {
+        fs_data.scissor_x1 = scissor_x1;
+        fs_data.scissor_x2 = scissor_x2;
+        fs_data.scissor_y1 = scissor_y1;
+        fs_data.scissor_y2 = scissor_y2;
+        fs_data_dirty = true;
+    }
 
-    SyncTextureUnits();
+    PrepareTextureUnits();
     SyncAndUploadLUTs();
     SyncAndUploadLUTsLF();
 
@@ -828,30 +1053,19 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         fsh = &uber_fsh;
     }
 
-    const auto upload_uniform = [&](const void* data, u32 bytes) -> DkGpuAddr {
-        const u32 aligned = AlignUp(bytes, DK_UNIFORM_BUF_ALIGNMENT);
-        u32 offset = 0;
-        u8* ptr = uniform_buffer.Map(aligned, DK_UNIFORM_BUF_ALIGNMENT, offset);
-        std::memcpy(ptr, data, bytes);
-        uniform_buffer.Commit(aligned);
-        return uniform_buffer.gpu_addr + offset;
-    };
     // The ubershader reads its configuration from the fs_config block. Specialised shaders bake it in.
     DkGpuAddr fs_config_addr = 0;
     if (use_uber) {
         const Pica::Shader::FSConfig fs_config{regs};
         const FSConfigUniformData fs_config_data = BuildFSConfigUniform(fs_config);
-        fs_config_addr = upload_uniform(&fs_config_data, sizeof(fs_config_data));
+        u32 offset = 0;
+        u8* const ptr = MapStream(uniform_buffer,
+                                  AlignUp(sizeof(fs_config_data), DK_UNIFORM_BUF_ALIGNMENT),
+                                  DK_UNIFORM_BUF_ALIGNMENT, offset);
+        std::memcpy(ptr, &fs_config_data, sizeof(fs_config_data));
+        fs_config_addr = uniform_buffer.gpu_addr + offset;
     }
-    const DkGpuAddr vs_data_addr = upload_uniform(&vs_data, sizeof(vs_data));
-    const DkGpuAddr fs_data_addr = upload_uniform(&fs_data, sizeof(fs_data));
-
-    DkGpuAddr vs_pica_addr = 0;
-    if (accelerate) {
-        Pica::Shader::Generator::VSPicaUniformData vs_pica;
-        vs_pica.SetFromRegs(pica.vs_setup);
-        vs_pica_addr = upload_uniform(&vs_pica, sizeof(vs_pica));
-    }
+    UploadUniforms(accelerate);
 
     // Software vertex batch
     u32 vertex_count = 0;
@@ -861,28 +1075,81 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         vertex_count = static_cast<u32>(vertex_batch.size());
         vertex_bytes = vertex_count * sizeof(HardwareVertex);
         u32 vertex_offset = 0;
-        u8* vertex_ptr = stream_buffer.Map(vertex_bytes, sizeof(HardwareVertex), vertex_offset);
+        u8* vertex_ptr =
+            MapStream(stream_buffer, vertex_bytes, 16, vertex_offset);
+        if (vertex_ptr == nullptr) {
+            return;
+        }
         std::memcpy(vertex_ptr, vertex_batch.data(), vertex_bytes);
-        stream_buffer.Commit(vertex_bytes);
         vertex_addr = stream_buffer.gpu_addr + vertex_offset;
     }
 
-    // Record
-    DkCmdBuf cb = BeginCmd();
+    const bool descriptors_written = UpdateTextureDescriptors();
+    MICROPROFILE_SCOPE(Deko3D_Record);
 
-    DkImageView color_view;
-    DkImageView depth_view;
-    const DkImageView* color_targets[1] = {nullptr};
-    const DkImageView* depth_ptr = nullptr;
-    if (has_color) {
-        dkImageViewDefaults(&color_view, framebuffer->Image(SurfaceType::Color));
-        color_targets[0] = &color_view;
+    DkCmdBuf cb = scheduler.CmdBuf();
+    if (bound_generation != scheduler.StateGeneration()) {
+        bound_generation = scheduler.StateGeneration();
+        InvalidateBoundState();
     }
-    if (has_depth) {
-        dkImageViewDefaults(&depth_view, framebuffer->Image(SurfaceType::Depth));
-        depth_ptr = &depth_view;
+
+    const DkImage* const color_image = has_color ? framebuffer->Image(SurfaceType::Color) : nullptr;
+    const DkImage* const depth_image = has_depth ? framebuffer->Image(SurfaceType::Depth) : nullptr;
+    const auto same_image = [](const std::optional<DkImage>& bound, const DkImage* image) {
+        if (image == nullptr || !bound) {
+            return image == nullptr && !bound;
+        }
+        return std::memcmp(&*bound, image, sizeof(DkImage)) == 0;
+    };
+    if ((bound_color || bound_depth) &&
+        (!same_image(bound_color, color_image) || !same_image(bound_depth, depth_image))) {
+        scheduler.Flush();
+        bound_generation = scheduler.StateGeneration();
+        InvalidateBoundState();
     }
-    dkCmdBufBindRenderTargets(cb, color_targets, has_color ? 1 : 0, depth_ptr);
+    const bool after_transfer = runtime.ConsumeTransferDirty();
+    if (after_transfer) {
+        InvalidateBoundState();
+    }
+
+    u32 invalidate = descriptors_written ? DkInvalidateFlags_Descriptors : 0u;
+    DkBarrier barrier = DkBarrier_None;
+
+    if (!bound_state_valid || !same_image(bound_color, color_image) ||
+        !same_image(bound_depth, depth_image)) {
+        barrier = DkBarrier_Fragments;
+        invalidate |= DkInvalidateFlags_Image;
+
+        DkImageView color_view;
+        DkImageView depth_view;
+        const DkImageView* color_targets[1] = {nullptr};
+        const DkImageView* depth_ptr = nullptr;
+        if (has_color) {
+            dkImageViewDefaults(&color_view, framebuffer->Image(SurfaceType::Color));
+            color_targets[0] = &color_view;
+        }
+        if (has_depth) {
+            dkImageViewDefaults(&depth_view, framebuffer->Image(SurfaceType::Depth));
+            depth_ptr = &depth_view;
+        }
+        dkCmdBufBindRenderTargets(cb, color_targets, has_color ? 1 : 0, depth_ptr);
+        bound_color = color_image ? std::optional<DkImage>{*color_image} : std::nullopt;
+        bound_depth = depth_image ? std::optional<DkImage>{*depth_image} : std::nullopt;
+    } else if (color_image != nullptr) {
+        for (const auto& unit : texture_units) {
+            if (unit.image == color_image) {
+                barrier = DkBarrier_Fragments;
+                invalidate |= DkInvalidateFlags_Image;
+                break;
+            }
+        }
+    }
+    if (after_transfer) {
+        barrier = DkBarrier_Full;
+    }
+    if (barrier != DkBarrier_None || invalidate != 0) {
+        dkCmdBufBarrier(cb, barrier, invalidate);
+    }
 
     const auto viewport_info = fb_helper.Viewport();
     const DkViewport viewport = {static_cast<float>(viewport_info.x),
@@ -897,22 +1164,48 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     dkCmdBufSetViewports(cb, 0, &viewport, 1);
     dkCmdBufSetScissors(cb, 0, &scissor_rect, 1);
 
-    dkCmdBufBarrier(cb, DkBarrier_Full,
-                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
-
-    dkCmdBufBindRasterizerState(cb, &rasterizer_state);
-    dkCmdBufBindColorState(cb, &color_state);
-    dkCmdBufBindColorWriteState(cb, &color_write_state);
-    dkCmdBufBindBlendStates(cb, 0, &blend_state, 1);
-    dkCmdBufBindDepthStencilState(cb, &depth_stencil_state);
-    dkCmdBufSetStencil(cb, DkFace_FrontAndBack, stencil_write_mask, stencil_reference,
-                       stencil_compare_mask);
-    const Common::Vec4f blend_rgba = PicaToDk::ColorRGBA8(blend_color);
-    dkCmdBufSetBlendConst(cb, blend_rgba.r(), blend_rgba.g(), blend_rgba.b(), blend_rgba.a());
+    const bool rebind = !bound_state_valid;
+    if (rebind) {
+        SetClipSpaceYDown(cb);
+        dkCmdBufBindImageDescriptorSet(cb, image_descriptor_set, NumImageDescriptors);
+        dkCmdBufBindSamplerDescriptorSet(cb, sampler_descriptor_set, NumSamplerDescriptors);
+    }
+    const auto bind_if_changed = [rebind](auto& bound, const auto& state, auto&& bind) {
+        if (rebind || std::memcmp(&bound, &state, sizeof(state)) != 0) {
+            bound = state;
+            bind();
+        }
+    };
+    bind_if_changed(bound_rasterizer_state, rasterizer_state,
+                    [&] { dkCmdBufBindRasterizerState(cb, &rasterizer_state); });
+    bind_if_changed(bound_color_state, color_state,
+                    [&] { dkCmdBufBindColorState(cb, &color_state); });
+    bind_if_changed(bound_color_write_state, color_write_state,
+                    [&] { dkCmdBufBindColorWriteState(cb, &color_write_state); });
+    bind_if_changed(bound_blend_state, blend_state,
+                    [&] { dkCmdBufBindBlendStates(cb, 0, &blend_state, 1); });
+    bind_if_changed(bound_depth_stencil_state, depth_stencil_state,
+                    [&] { dkCmdBufBindDepthStencilState(cb, &depth_stencil_state); });
+    const u32 stencil = stencil_write_mask | (stencil_reference << 8) |
+                        (static_cast<u32>(stencil_compare_mask) << 16);
+    if (rebind || stencil != bound_stencil) {
+        bound_stencil = stencil;
+        dkCmdBufSetStencil(cb, DkFace_FrontAndBack, stencil_write_mask, stencil_reference,
+                           stencil_compare_mask);
+    }
+    if (rebind || blend_color != bound_blend_color) {
+        bound_blend_color = blend_color;
+        const Common::Vec4f blend_rgba = PicaToDk::ColorRGBA8(blend_color);
+        dkCmdBufSetBlendConst(cb, blend_rgba.r(), blend_rgba.g(), blend_rgba.b(), blend_rgba.a());
+    }
 
     const DkShader* vsh = accelerate ? accel_vsh : &uber_vsh;
-    const DkShader* shaders[2] = {vsh, fsh};
-    dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, shaders, 2);
+    if (rebind || vsh != bound_vsh || fsh != bound_fsh) {
+        const DkShader* shaders[2] = {vsh, fsh};
+        dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, shaders, 2);
+        bound_vsh = vsh;
+        bound_fsh = fsh;
+    }
 
     dkCmdBufBindUniformBuffer(cb, DkStage_Vertex, 1, vs_data_addr,
                               AlignUp(sizeof(vs_data), DK_UNIFORM_BUF_ALIGNMENT));
@@ -928,16 +1221,14 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     dkCmdBufBindUniformBuffer(cb, DkStage_Fragment, 2, fs_data_addr,
                               AlignUp(sizeof(fs_data), DK_UNIFORM_BUF_ALIGNMENT));
 
-    dkCmdBufBindImageDescriptorSet(cb, image_descriptor_set, NumImageDescriptors);
-    dkCmdBufBindSamplerDescriptorSet(cb, sampler_descriptor_set, NumSamplerDescriptors);
-    const std::array<DkResHandle, NumImageDescriptors> handles = {
-        dkMakeTextureHandle(0, 0),
-        dkMakeTextureHandle(1, 1),
-        dkMakeTextureHandle(2, 2),
-        dkMakeTextureHandle(3, GenericSampler),
-        dkMakeTextureHandle(4, GenericSampler),
-        dkMakeTextureHandle(5, GenericSampler),
-        dkMakeTextureHandle(6, 0),
+    const std::array<DkResHandle, 7> handles = {
+        dkMakeTextureHandle(unit_bindings[0].image_slot, unit_bindings[0].sampler_slot),
+        dkMakeTextureHandle(unit_bindings[1].image_slot, unit_bindings[1].sampler_slot),
+        dkMakeTextureHandle(unit_bindings[2].image_slot, unit_bindings[2].sampler_slot),
+        dkMakeTextureHandle(LutLfImageSlot, GenericSampler),
+        dkMakeTextureHandle(LutRgImageSlot, GenericSampler),
+        dkMakeTextureHandle(LutRgbaImageSlot, GenericSampler),
+        dkMakeTextureHandle(NullCubeImageSlot, GenericSampler),
     };
     dkCmdBufBindTextures(cb, DkStage_Fragment, 0, handles.data(), handles.size());
 
@@ -965,8 +1256,8 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         }};
         std::array<DkVtxAttribState, 8> attribs{};
         for (u32 i = 0; i < attribs.size(); ++i) {
-            attribs[i] = {0, 0, attrib_layout[i].first, AttribSize(attrib_layout[i].second),
-                          DkVtxAttribType_Float, 0};
+            attribs[i] = MakeAttrib(0, attrib_layout[i].first, AttribSize(attrib_layout[i].second),
+                                    DkVtxAttribType_Float);
         }
         const DkVtxBufferState buffer_state = {sizeof(HardwareVertex), 0};
         dkCmdBufBindVtxAttribState(cb, attribs.data(), attribs.size());
@@ -974,8 +1265,57 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBindVtxBuffer(cb, 0, vertex_addr, vertex_bytes);
         dkCmdBufDraw(cb, DkPrimitive_Triangles, vertex_count, 1, 0, 0);
     }
+    bound_state_valid = true;
+    runtime.MarkRenderPending();
 
-    SubmitCmd();
+    stream_buffer.ring.Retire();
+    uniform_buffer.ring.Retire();
+    texture_buffer.ring.Retire();
+    texture_lf_buffer.ring.Retire();
+    image_slot_ring.Retire();
+    TouchPersistentData();
+    if (list_tick != scheduler.CurrentTick()) {
+        list_tick = scheduler.CurrentTick();
+        draws_in_list = 0;
+    }
+    if (++draws_in_list >= MaxDrawsPerList) {
+        scheduler.Flush();
+    }
+}
+
+bool RasterizerDeko3D::AccelerateDisplay(const Pica::FramebufferConfig& config,
+                                         PAddr framebuffer_addr, DisplaySource& out) {
+    if (framebuffer_addr == 0) [[unlikely]] {
+        return false;
+    }
+    const u32 pixel_stride = config.stride / Pica::BytesPerPixel(config.color_format);
+
+    VideoCore::SurfaceParams params;
+    params.addr = framebuffer_addr;
+    params.width = std::min(config.width.Value(), pixel_stride);
+    params.height = config.height;
+    params.stride = pixel_stride;
+    params.is_tiled = false;
+    params.pixel_format = VideoCore::PixelFormatFromGPUPixelFormat(config.color_format);
+    params.UpdateParams();
+
+    const auto [surface_id, rect] =
+        res_cache.GetSurfaceSubRect(params, VideoCore::ScaleMatch::Ignore, true);
+    if (!surface_id) {
+        return false;
+    }
+    const Surface& surface = res_cache.GetSurface(surface_id);
+    if (surface.Image() == nullptr) {
+        return false;
+    }
+    const float width = static_cast<float>(surface.GetScaledWidth());
+    const float height = static_cast<float>(surface.GetScaledHeight());
+    out.descriptor = surface.SampleDescriptor();
+    out.u_top = static_cast<float>(rect.right) / width;
+    out.u_bottom = static_cast<float>(rect.left) / width;
+    out.v_left = static_cast<float>(rect.bottom) / height;
+    out.v_right = static_cast<float>(rect.top) / height;
+    return true;
 }
 
 void RasterizerDeko3D::FlushAll() {

@@ -5,6 +5,9 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+
+constexpr uint32_t UamMaxPerWarpScratch = 32 * 1024;
 
 extern "C" {
 // Mirrors uam's pipeline_stage enum.

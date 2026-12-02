@@ -10,6 +10,9 @@
 #include <vector>
 #include <deko3d.h>
 #include "video_core/rasterizer_accelerated.h"
+#include "video_core/pica/regs_lighting.h"
+#include "video_core/renderer_deko3d/dk_disk_cache.h"
+#include "video_core/renderer_deko3d/dk_scheduler.h"
 #include "video_core/renderer_deko3d/dk_shader.h"
 #include "video_core/renderer_deko3d/dk_texture_runtime.h"
 #include "video_core/shader/generator/profile.h"
@@ -20,6 +23,7 @@ class MemorySystem;
 
 namespace Pica {
 class PicaCore;
+struct FramebufferConfig;
 }
 
 namespace Pica::Shader {
@@ -44,30 +48,48 @@ public:
 
     void TickFrame();
 
+    void LoadDefaultDiskResources(const std::atomic_bool& stop_loading,
+                                  const VideoCore::DiskResourceLoadCallback& callback) override;
+    void SwitchDiskResources(u64 title_id) override;
+
     void DrawTriangles() override;
     bool AccelerateDrawBatch(bool is_indexed) override;
+    bool AccelerateDisplayTransfer(const Pica::DisplayTransferConfig& config) override {
+        return res_cache.AccelerateDisplayTransfer(config);
+    }
+    bool AccelerateTextureCopy(const Pica::DisplayTransferConfig& config) override {
+        return res_cache.AccelerateTextureCopy(config);
+    }
+    bool AccelerateFill(const Pica::MemoryFillConfig& config) override {
+        return res_cache.AccelerateFill(config);
+    }
     void FlushAll() override;
     void FlushRegion(PAddr addr, u32 size) override;
     void InvalidateRegion(PAddr addr, u32 size) override;
     void FlushAndInvalidateRegion(PAddr addr, u32 size) override;
     void ClearAll(bool flush) override;
 
+    struct DisplaySource {
+        DkImageDescriptor descriptor;
+        float u_top;
+        float u_bottom;
+        float v_left;
+        float v_right;
+    };
+    bool AccelerateDisplay(const Pica::FramebufferConfig& config, PAddr framebuffer_addr,
+                           DisplaySource& out);
+
 private:
-    /// A CPU-visible ring buffer handed out in aligned slices via Map/Commit.
+    /// A CPU-visible buffer handed out in fenced/aligned slices.
     struct StreamBuffer {
         DkMemBlock memblock = nullptr;
         u8* cpu_addr = nullptr;
         DkGpuAddr gpu_addr = 0;
         u32 size = 0;
-        u32 head = 0;
-        u32 last_map = 0;
+        FencedRing ring;
 
-        void Create(DkDevice device, u32 bytes);
+        void Create(DkDevice device, Scheduler& scheduler, u32 bytes);
         void Destroy();
-        /// Reserves `bytes` aligned to `alignment`.
-        u8* Map(u32 bytes, u32 alignment, u32& out_offset, bool* out_wrapped = nullptr);
-        /// Advances the head past the actually-used byte count of the last Map.
-        void Commit(u32 used);
     };
 
     void LoadUberShader();
@@ -79,6 +101,8 @@ private:
     const DkShader* GetVertexShader();
     /// Bump-allocates a DKSH blob into the code arena and initialises `out`.
     bool UploadShaderCode(const std::vector<u8>& dksh, DkShader& out);
+    void LoadDiskCache(u64 program_id, const std::atomic_bool& stop_loading,
+                       const VideoCore::DiskResourceLoadCallback& callback);
     /// Whether the generated fragment shader only touches bindings the rasterizer already provides.
     static bool CanSpecialize(const Pica::Shader::FSConfig& config);
 
@@ -87,7 +111,7 @@ private:
     /// Assigns fixed/default values to attributes not sourced from a loader.
     void SetupFixedAttribs();
     /// Streams the index array for an accelerated indexed draw.
-    void SetupIndexArray();
+    bool SetupIndexArray();
 
     /// Records the immutable LUT buffer-texture and sampler descriptors once.
     void SetupStaticDescriptors();
@@ -96,25 +120,32 @@ private:
     void Draw(bool accelerate, bool is_indexed);
     /// Fills the fixed-function state objects from PICA registers.
     void SyncFixedState();
-    /// Binds the three PICA texture units into the descriptor set.
-    void SyncTextureUnits();
-    /// Streams the fs_config/vs_data/fs_data uniform blocks.
-    void UploadUniforms();
+    /// Resolves texture units against the cache.
+    void PrepareTextureUnits();
+    /// Streams whichever of the vs_pica/vs_data/fs_data blocks changed.
+    void UploadUniforms(bool accelerate);
+    /// Assigns descriptor slots to the texture units, writing only the ones that changed.
+    bool UpdateTextureDescriptors();
+    /// Returns the sampler descriptor slot for `sampler`, writing it on first use.
+    u32 SamplerSlot(const DkSamplerDescriptor& sampler, bool& written);
+    /// Re-tags data that later draws keep reading with the tick being recorded.
+    void TouchPersistentData();
+    /// Forgets every cached bind.
+    void InvalidateBoundState();
     /// Streams the lighting/fog and proctex LUTs into the texel buffers.
     void SyncAndUploadLUTs();
     void SyncAndUploadLUTsLF();
 
-    DkCmdBuf BeginCmd();
-    void SubmitCmd();
+    /// Reserves `bytes` of `buf`.
+    u8* MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32& out_offset,
+                  bool* out_wrapped = nullptr);
 
 private:
     DkDevice device;
     DkQueue queue;
     TextureRuntime& runtime;
+    Scheduler& scheduler;
     RasterizerCache res_cache;
-
-    DkMemBlock cmdbuf_memblock = nullptr;
-    DkCmdBuf cmdbuf = nullptr;
 
     DkMemBlock code_memblock = nullptr;
     DkShader uber_vsh{};
@@ -126,6 +157,7 @@ private:
     std::unordered_map<u64, std::optional<DkShader>> fragment_shaders;
     // Decompiled vertex shaders keyed by PicaVSConfig hash.
     std::unordered_map<u64, std::optional<DkShader>> vertex_shaders;
+    ShaderDiskCache disk_cache;
     std::vector<DkMemBlock> shader_code_arena;
     DkMemBlock shader_code_block = nullptr;
     u32 shader_code_capacity = 0;
@@ -133,6 +165,13 @@ private:
 
     // Accelerated draw scratch state
     static constexpr u32 MaxVertexBindings = 16;
+
+    struct TextureUnitRefs {
+        const DkImage* image = nullptr;
+        DkImageDescriptor descriptor{};
+        DkSamplerDescriptor sampler{};
+    };
+    std::array<TextureUnitRefs, 3> texture_units{};
     VertexArrayInfo vertex_info{};
     const DkShader* accel_vsh = nullptr;
     DkPrimitive accel_topology = DkPrimitive_Triangles;
@@ -150,17 +189,79 @@ private:
     StreamBuffer texture_buffer;    /// proctex LUTs
     StreamBuffer texture_lf_buffer; /// lighting + fog LUTs
 
-    // Image descriptor slots. 0-2 texture units, 3-5 LUT buffers, 6 tex0 cube.
-    static constexpr u32 NumImageDescriptors = 7;
-    // Sampler slots. 0-2 per texture unit, 3 generic.
-    static constexpr u32 NumSamplerDescriptors = 4;
-    static constexpr u32 GenericSampler = 3;
+    // Image descriptor slots
+    static constexpr u32 NullImageSlot = 0;
+    static constexpr u32 LutLfImageSlot = 1;
+    static constexpr u32 LutRgImageSlot = 2;
+    static constexpr u32 LutRgbaImageSlot = 3;
+    static constexpr u32 NullCubeImageSlot = 4;
+    static constexpr u32 FirstDynamicImageSlot = 8;
+    static constexpr u32 NumImageDescriptors = 8192;
+    // Sampler slots
+    static constexpr u32 GenericSampler = 0;
+    static constexpr u32 NumSamplerDescriptors = 4096;
 
     DkMemBlock descriptor_memblock = nullptr;
     DkGpuAddr image_descriptor_set = 0;
     DkGpuAddr sampler_descriptor_set = 0;
     DkImageDescriptor* image_descriptors = nullptr;
     DkSamplerDescriptor* sampler_descriptors = nullptr;
+    FencedRing image_slot_ring;
+    using SamplerKey = std::array<u64, sizeof(DkSamplerDescriptor) / sizeof(u64)>;
+    struct SamplerKeyHash {
+        std::size_t operator()(const SamplerKey& key) const noexcept {
+            u64 hash = 0;
+            for (const u64 word : key) {
+                hash = (hash ^ word) * 0x100000001B3ULL;
+            }
+            return static_cast<std::size_t>(hash);
+        }
+    };
+    std::unordered_map<SamplerKey, u32, SamplerKeyHash> sampler_slots;
+    u32 next_sampler_slot = GenericSampler + 1;
+
+    struct UnitBinding {
+        DkImageDescriptor descriptor{};
+        u32 image_slot = NullImageSlot;
+        u32 sampler_slot = GenericSampler;
+        bool valid = false;
+    };
+    std::array<UnitBinding, 3> unit_bindings{};
+
+    DkGpuAddr vs_pica_addr = 0;
+    DkGpuAddr vs_data_addr = 0;
+    DkGpuAddr fs_data_addr = 0;
+    static constexpr u32 NoOffset = ~0u;
+    std::array<u32, 3> uniform_offsets{NoOffset, NoOffset, NoOffset};
+    std::array<u32, Pica::LightingRegs::NumLightingSampler + 1> lut_lf_offsets = [] {
+        std::array<u32, Pica::LightingRegs::NumLightingSampler + 1> offsets;
+        offsets.fill(NoOffset);
+        return offsets;
+    }();
+    std::array<u32, 5> lut_offsets{NoOffset, NoOffset, NoOffset, NoOffset, NoOffset};
+    bool uniforms_stale = true;
+    u64 touched_tick = 0;
+
+    // Last state recorded
+    u64 bound_generation = 0;
+
+    std::optional<DkImage> bound_color;
+    std::optional<DkImage> bound_depth;
+    const DkShader* bound_vsh = nullptr;
+    const DkShader* bound_fsh = nullptr;
+    DkRasterizerState bound_rasterizer_state{};
+    DkColorState bound_color_state{};
+    DkColorWriteState bound_color_write_state{};
+    DkBlendState bound_blend_state{};
+    DkDepthStencilState bound_depth_stencil_state{};
+    u32 bound_stencil = ~0u;
+    u32 bound_blend_color = ~0u;
+    bool bound_state_valid = false;
+    // Anything >8 causes funkiness. Don't know why, just does.
+    // I don't really care to look into it because this is negligable performance loss.
+    static constexpr u32 MaxDrawsPerList = 8;
+    u64 list_tick = 0;
+    u32 draws_in_list = 0;
 
     MemoryAllocation null_2d_alloc;
     MemoryAllocation null_cube_alloc;

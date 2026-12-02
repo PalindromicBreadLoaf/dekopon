@@ -37,6 +37,12 @@ constexpr uint32_t SPH_OFFSET = SHADER_START_OFFSET - sizeof(NvShaderHeader);
 
 // Mirrors DekoCompiler::OutputDksh, writing to memory instead of a file.
 void* BuildDksh(const DekoCompiler& compiler, size_t* out_size) {
+    if (compiler.m_dkph.per_warp_scratch_sz > UamMaxPerWarpScratch) {
+        std::fprintf(s_uam_stderr, "shader needs %u bytes of scratch per warp, limit is %u\n",
+                     compiler.m_dkph.per_warp_scratch_sz, UamMaxPerWarpScratch);
+        return nullptr;
+    }
+
     const bool is_compute = compiler.m_stage == pipeline_stage_compute;
     const uint32_t code_base = is_compute ? 0 : SHADER_START_OFFSET;
     const uint32_t data_off = Align256(code_base + compiler.m_codeSize);

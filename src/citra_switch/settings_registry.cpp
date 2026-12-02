@@ -88,6 +88,9 @@ constexpr std::array kGraphicsApis{
 #ifdef ENABLE_VULKAN
     Settings::GraphicsAPI::Vulkan,
 #endif
+#ifdef ENABLE_DEKO3D
+    Settings::GraphicsAPI::Deko3D,
+#endif
 };
 
 const char* GraphicsApiName(Settings::GraphicsAPI api) {
@@ -98,6 +101,8 @@ const char* GraphicsApiName(Settings::GraphicsAPI api) {
         return "OpenGL";
     case Settings::GraphicsAPI::Vulkan:
         return "Vulkan";
+    case Settings::GraphicsAPI::Deko3D:
+        return "deko3D";
     default:
         return "Unknown";
     }

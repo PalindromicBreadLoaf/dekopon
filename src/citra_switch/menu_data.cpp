@@ -42,7 +42,7 @@ constexpr std::uint64_t kTidHighSystemApplication = 0x0004001000000000ULL;
 constexpr std::array<std::uint64_t, 2> kLibraryTidHighs{kTidHighApplication, kTidHighDemo};
 
 // The per-backend cache subdirectories of the shader directory.
-constexpr std::array<const char*, 2> kShaderCacheDirs{"vulkan", "opengl"};
+constexpr std::array<const char*, 3> kShaderCacheDirs{"vulkan", "opengl", "deko3d"};
 
 std::string ShaderCacheDir(const char* backend) {
     return FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir) + backend;

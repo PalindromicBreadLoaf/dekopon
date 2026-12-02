@@ -10,8 +10,8 @@
 #define NUM_LIGHTS 8
 #define NUM_LIGHTING_SAMPLERS 24
 
-// Host depth-clip convention
-#define DEPTH_MINUS_ONE_TO_ONE 1
+// The deko3d device is created with DkDeviceFlags_DepthZeroToOne.
+#define DEPTH_MINUS_ONE_TO_ONE 0
 
 // Matches FSUniformData in shader/generator/shader_uniforms.h.
 struct LightSrc {

@@ -229,6 +229,8 @@ endif()
 if (ENABLE_DEKO3D)
     target_sources(video_core PRIVATE
         renderer_deko3d/dk_common.h
+        renderer_deko3d/dk_disk_cache.cpp
+        renderer_deko3d/dk_disk_cache.h
         renderer_deko3d/dk_display_switch.cpp
         renderer_deko3d/dk_display_switch.h
         renderer_deko3d/dk_memory.cpp
@@ -236,6 +238,8 @@ if (ENABLE_DEKO3D)
         renderer_deko3d/dk_rasterizer.cpp
         renderer_deko3d/dk_rasterizer.h
         renderer_deko3d/dk_rasterizer_cache.cpp
+        renderer_deko3d/dk_scheduler.cpp
+        renderer_deko3d/dk_scheduler.h
         renderer_deko3d/dk_shader.cpp
         renderer_deko3d/dk_shader.h
         renderer_deko3d/dk_shader_compiler.cpp

@@ -3,10 +3,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 #include <algorithm>
+#include <array>
+#include <cstring>
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "video_core/custom_textures/material.h"
 #include "video_core/rasterizer_cache/sampler_params.h"
+#include "video_core/renderer_deko3d/dk_shader_compiler.h"
 #include "video_core/renderer_deko3d/dk_texture_runtime.h"
 
 namespace Deko3D {
@@ -16,8 +19,6 @@ using VideoCore::SurfaceType;
 
 namespace {
 
-// Backing for the transfer command buffer that drives copy/blit/clear work.
-constexpr u32 TransferCmdBufSize = 64 * 1024;
 // Initial size of each staging stream.
 // This grows on demand if needed.
 constexpr u32 InitialStagingSize = 8 * 1024 * 1024;
@@ -29,30 +30,31 @@ constexpr u32 DefaultImageFlags = DkImageFlags_UsageRender | DkImageFlags_Usage2
 
 constexpr FormatTuple DEFAULT_TUPLE = {DkImageFormat_RGBA8_Unorm, DefaultImageFlags};
 
-// Indexed by VideoCore::PixelFormat for the colour (0-4) and texture (5-13) ranges. The texture formats are all decoded
-// to RGBA8 by the rasterizer cache before upload.
+// Indexed by VideoCore::PixelFormat for the colour (0-4) and texture (5-13) ranges. The texture
+// formats are all decoded to RGBA8 by the rasterizer cache before upload. Maxwell names packed
+// formats MSB first so the 3DS's RGB565 is now BGR565.
 constexpr std::array<FormatTuple, 14> COLOR_TUPLES = {{
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // RGBA8
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // RGB8
-    {DkImageFormat_RGB5A1_Unorm, DefaultImageFlags},  // RGB5A1
-    {DkImageFormat_RGB565_Unorm, DefaultImageFlags},  // RGB565
-    {DkImageFormat_RGBA4_Unorm, DefaultImageFlags},   // RGBA4
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // IA8
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // RG8
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // I8
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // A8
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // IA4
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // I4
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // A4
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // ETC1
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},   // ETC1A4
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGBA8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGB8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGB5A1
+    {DkImageFormat_BGR565_Unorm, DefaultImageFlags}, // RGB565
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGBA4
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // IA8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RG8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // I8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // A8
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // IA4
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // I4
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // A4
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // ETC1
+    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // ETC1A4
 }};
 
 // Indexed by (PixelFormat - D16). The hole at index 1 is the gap between D16 (14) and D24 (16).
 constexpr std::array<FormatTuple, 4> DEPTH_TUPLES = {{
     {DkImageFormat_Z16, DefaultImageFlags},   // D16
-    {DkImageFormat_None, 0},       // (unused)
-    {DkImageFormat_Z24X8, DefaultImageFlags}, // D24
+    {DkImageFormat_None, 0},                  // (unused)
+    {DkImageFormat_ZF32, DefaultImageFlags},  // D24
     {DkImageFormat_Z24S8, DefaultImageFlags}, // D24S8
 }};
 
@@ -60,7 +62,7 @@ constexpr std::array<FormatTuple, 8> CUSTOM_TUPLES = {{
     {DkImageFormat_RGBA8_Unorm, DefaultImageFlags}, // RGBA8
     {DkImageFormat_RGBA_BC1, DefaultImageFlags},    // BC1
     {DkImageFormat_RGBA_BC3, DefaultImageFlags},    // BC3
-    {DkImageFormat_None, 0},             // BC5 (RGTC2, unsupported)
+    {DkImageFormat_None, 0},                        // BC5 (RGTC2, unsupported)
     {DkImageFormat_RGBA_BC7_Unorm, DefaultImageFlags},  // BC7
     {DkImageFormat_RGBA_ASTC_4x4, DefaultImageFlags},   // ASTC4
     {DkImageFormat_RGBA_ASTC_6x6, DefaultImageFlags},   // ASTC6
@@ -71,11 +73,39 @@ constexpr bool IsColorType(SurfaceType type) {
     return type == SurfaceType::Color || type == SurfaceType::Texture || type == SurfaceType::Fill;
 }
 
+u32 BlockHeight(DkImageFormat format) {
+    switch (format) {
+    case DkImageFormat_RGBA_BC1:
+    case DkImageFormat_RGBA_BC3:
+    case DkImageFormat_RGBA_BC7_Unorm:
+    case DkImageFormat_RGBA_ASTC_4x4:
+        return 4;
+    case DkImageFormat_RGBA_ASTC_6x6:
+    case DkImageFormat_RGBA_ASTC_8x6:
+        return 6;
+    default:
+        return 1;
+    }
+}
+
+// deko3d picks TwoGobs for images 6-8 block rows tall. The sampler shrinks that to one GOB, but the
+// copy engine only does at mip > 0. You can see the potential issue here.
+DkTileSize PickTileSize(u32 rows) {
+    const u32 gobs = (rows + rows / 2 + 7) / 8;
+    u32 tile = gobs >= 16 ? 4 : gobs >= 8 ? 3 : gobs >= 4 ? 2 : gobs >= 2 ? 1 : 0;
+    while (tile != 0 && rows <= (8u << (tile - 1))) {
+        --tile;
+    }
+    return static_cast<DkTileSize>(tile);
+}
+
 DkImageLayout MakeLayout(DkDevice device, const FormatTuple& tuple, u32 width, u32 height,
                          u32 levels) {
     DkImageLayoutMaker maker;
     dkImageLayoutMakerDefaults(&maker, device);
-    maker.flags = tuple.usage_flags;
+    maker.flags = tuple.usage_flags | DkImageFlags_CustomTileSize;
+    const u32 block_height = BlockHeight(tuple.format);
+    maker.tileSize = PickTileSize((height + block_height - 1) / block_height);
     maker.format = tuple.format;
     maker.dimensions[0] = width;
     maker.dimensions[1] = height;
@@ -87,7 +117,17 @@ DkImageLayout MakeLayout(DkDevice device, const FormatTuple& tuple, u32 width, u
 }
 
 DkImageRect MakeRect(const Common::Rectangle<u32>& rect, u32 layer = 0) {
-    return DkImageRect{rect.left, rect.bottom, layer, rect.GetWidth(), rect.GetHeight(), 1};
+    return DkImageRect{std::min(rect.left, rect.right), std::min(rect.bottom, rect.top), layer,
+                       rect.GetWidth(), rect.GetHeight(), 1};
+}
+
+u32 BlitFlags(const VideoCore::TextureBlit& blit, bool linear) {
+    const bool flip_x = (blit.src_rect.left > blit.src_rect.right) !=
+                        (blit.dst_rect.left > blit.dst_rect.right);
+    const bool flip_y = (blit.src_rect.bottom > blit.src_rect.top) !=
+                        (blit.dst_rect.bottom > blit.dst_rect.top);
+    return (linear ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest) |
+           (flip_x ? DkBlitFlag_FlipX : 0u) | (flip_y ? DkBlitFlag_FlipY : 0u);
 }
 
 DkFilter ToDkFilter(Pica::TexturingRegs::TextureConfig::TextureFilter filter) {
@@ -120,43 +160,62 @@ DkWrapMode ToDkWrapMode(Pica::TexturingRegs::TextureConfig::WrapMode wrap) {
     }
 }
 
+constexpr std::string_view ReinterpretVertexSource = R"(#version 460
+void main() {
+    const vec2 pos = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(pos * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+
+constexpr std::string_view D24S8ToRGBA8Source = R"(#version 460
+layout (location = 0) out vec4 frag_color;
+layout (binding = 0) uniform sampler2D depth;
+layout (binding = 1) uniform usampler2D stencil;
+layout (binding = 0, std140) uniform ReinterpretInfo {
+    ivec2 src_delta;
+};
+void main() {
+    const ivec2 coord = ivec2(gl_FragCoord.xy) + src_delta;
+    const uint depth_val = uint(texelFetch(depth, coord, 0).x * (exp2(32.0) - 1.0));
+    const uint stencil_val = texelFetch(stencil, coord, 0).x;
+    const uvec4 components =
+        uvec4(stencil_val, (uvec3(depth_val) >> uvec3(24u, 16u, 8u)) & 0xFFu);
+    frag_color = vec4(components) / (exp2(8.0) - 1.0);
+}
+)";
+
+constexpr u32 ReinterpretDataSize = 64 * 1024;
+constexpr u32 ReinterpretRingBase = DK_UNIFORM_BUF_ALIGNMENT;
+constexpr u32 ReinterpretSlotSize = 2 * DK_UNIFORM_BUF_ALIGNMENT;
+constexpr u32 ReinterpretDescriptorOffset = DK_UNIFORM_BUF_ALIGNMENT;
+
 } // Anonymous namespace
 
-TextureRuntime::TextureRuntime(DkDevice device_, DkQueue queue_) : device{device_}, queue{queue_} {
+TextureRuntime::TextureRuntime(DkDevice device_, DkQueue queue_)
+    : device{device_}, queue{queue_}, scheduler{std::make_unique<Scheduler>(device_, queue_)} {
     image_pool =
         std::make_unique<MemoryPool>(device, DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image);
     data_pool = std::make_unique<MemoryPool>(
         device, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
 
-    DkMemBlockMaker maker;
-    dkMemBlockMakerDefaults(&maker, device, TransferCmdBufSize);
-    maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
-    cmdbuf_memblock = dkMemBlockCreate(&maker);
-
-    DkCmdBufMaker cmdbuf_maker;
-    dkCmdBufMakerDefaults(&cmdbuf_maker, device);
-    transfer_cmdbuf = dkCmdBufCreate(&cmdbuf_maker);
-    dkCmdBufAddMemory(transfer_cmdbuf, cmdbuf_memblock, 0, TransferCmdBufSize);
-
     CreateStaging(upload_buffer, InitialStagingSize);
+    download_buffer.cpu_cached = true;
     CreateStaging(download_buffer, InitialStagingSize);
 }
 
 TextureRuntime::~TextureRuntime() {
-    if (queue != nullptr) {
-        dkQueueWaitIdle(queue);
-    }
-    if (transfer_cmdbuf != nullptr) {
-        dkCmdBufDestroy(transfer_cmdbuf);
-    }
-    if (cmdbuf_memblock != nullptr) {
-        dkMemBlockDestroy(cmdbuf_memblock);
-    }
+    scheduler->Finish();
     if (upload_buffer.memblock != nullptr) {
         dkMemBlockDestroy(upload_buffer.memblock);
     }
     if (download_buffer.memblock != nullptr) {
         dkMemBlockDestroy(download_buffer.memblock);
+    }
+    if (reinterpret.data != nullptr) {
+        dkMemBlockDestroy(reinterpret.data);
+    }
+    if (reinterpret.code != nullptr) {
+        dkMemBlockDestroy(reinterpret.code);
     }
 }
 
@@ -165,21 +224,20 @@ void TextureRuntime::CreateStaging(StagingBuffer& buffer, u32 size) {
 
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, device, size);
-    maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    maker.flags = (buffer.cpu_cached ? DkMemBlockFlags_CpuCached : DkMemBlockFlags_CpuUncached) |
+                  DkMemBlockFlags_GpuCached;
     buffer.memblock = dkMemBlockCreate(&maker);
     buffer.cpu_addr = static_cast<u8*>(dkMemBlockGetCpuAddr(buffer.memblock));
     buffer.gpu_addr = dkMemBlockGetGpuAddr(buffer.memblock);
     buffer.size = size;
-    buffer.offset = 0;
+    buffer.ring.Init(*scheduler, size);
 }
 
 void TextureRuntime::EnsureStaging(StagingBuffer& buffer, u32 size) {
     if (size <= buffer.size) {
         return;
     }
-    if (queue != nullptr) {
-        dkQueueWaitIdle(queue);
-    }
+    scheduler->Finish();
     if (buffer.memblock != nullptr) {
         dkMemBlockDestroy(buffer.memblock);
     }
@@ -187,41 +245,50 @@ void TextureRuntime::EnsureStaging(StagingBuffer& buffer, u32 size) {
 }
 
 DkCmdBuf TextureRuntime::TransferBegin() {
-    dkCmdBufClear(transfer_cmdbuf);
-    dkCmdBufAddMemory(transfer_cmdbuf, cmdbuf_memblock, 0, TransferCmdBufSize);
-    return transfer_cmdbuf;
+    DkCmdBuf cmdbuf = scheduler->CmdBuf();
+    if (std::exchange(render_pending, false)) {
+        dkCmdBufBarrier(cmdbuf, DkBarrier_Primitives, 0);
+    }
+    return cmdbuf;
 }
 
-void TextureRuntime::TransferSubmit() {
-    dkQueueSubmitCommands(queue, dkCmdBufFinishList(transfer_cmdbuf));
-    dkQueueWaitIdle(queue);
-}
-
-u32 TextureRuntime::RemoveThreshold() {
-    return 8;
-}
-
-void TextureRuntime::Finish() {
-    if (queue != nullptr) {
-        dkQueueWaitIdle(queue);
+void TextureRuntime::TransferEnd() {
+    constexpr u32 ThreedNop = 0x80000040;
+    dkCmdBufReplayCmds(scheduler->CmdBuf(), &ThreedNop, 1);
+    transfer_dirty = true;
+    upload_buffer.ring.Retire();
+    if (scheduler->ShouldFlush()) {
+        scheduler->Flush();
     }
 }
 
+void TextureRuntime::FlushAndWait() {
+    const u64 tick = scheduler->CurrentTick();
+    scheduler->Flush(true);
+    scheduler->Wait(tick);
+}
+
+void TextureRuntime::Finish() {
+    scheduler->Finish();
+}
+
 bool TextureRuntime::NeedsConversion(const Surface& surface) const {
-    const PixelFormat format = surface.pixel_format;
-    // RGBA8 needs a byteswap and RGB8 must be expanded to RGBA8.
-    return format == PixelFormat::RGBA8 || format == PixelFormat::RGB8;
+    switch (surface.pixel_format) {
+    case PixelFormat::RGBA8:
+    case PixelFormat::RGB8:
+    case PixelFormat::RGB5A1:
+    case PixelFormat::RGBA4:
+    case PixelFormat::D24:
+        return true;
+    default:
+        return false;
+    }
 }
 
 VideoCore::StagingData TextureRuntime::FindStaging(u32 size, bool upload) {
     StagingBuffer& buffer = upload ? upload_buffer : download_buffer;
     EnsureStaging(buffer, size);
-
-    u32 offset = AlignUp(buffer.offset, StagingAlignment);
-    if (offset + size > buffer.size) {
-        offset = 0;
-    }
-    buffer.offset = offset + size;
+    const u32 offset = buffer.ring.Allocate(size, StagingAlignment);
 
     return VideoCore::StagingData{
         .size = size,
@@ -263,12 +330,144 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
     if (source.pixel_format == dest.pixel_format) {
         return CopyTextures(source, dest, copy);
     }
-    // Cross-format reinterpretation needs conversion shaders.
-    // TODO: ^
+    if (source.pixel_format == PixelFormat::D24S8 && dest.pixel_format == PixelFormat::RGBA8) {
+        return ConvertD24S8ToRGBA8(source, dest, copy);
+    }
     LOG_WARNING(Render, "Deko3d: unimplemented reinterpretation {} -> {}",
                 VideoCore::PixelFormatAsString(source.pixel_format),
                 VideoCore::PixelFormatAsString(dest.pixel_format));
     return false;
+}
+
+bool TextureRuntime::CreateReinterpretResources() {
+    reinterpret.attempted = true;
+
+    const auto vertex = ShaderCompiler::CompileShader(ShaderCompiler::Stage::Vertex,
+                                                      ReinterpretVertexSource, "reinterpret_vsh");
+    const auto d24s8 = ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment,
+                                                     D24S8ToRGBA8Source, "d24s8_to_rgba8_fsh");
+    if (!vertex || !d24s8) {
+        return false;
+    }
+
+    const u32 d24s8_offset = AlignUp(static_cast<u32>(vertex->size()), DK_SHADER_CODE_ALIGNMENT);
+    const u32 code_size = d24s8_offset + static_cast<u32>(d24s8->size());
+    DkMemBlockMaker maker;
+    dkMemBlockMakerDefaults(&maker, device,
+                            AlignUp(code_size + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT));
+    maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
+    reinterpret.code = dkMemBlockCreate(&maker);
+    if (reinterpret.code == nullptr) {
+        return false;
+    }
+    auto* const code = static_cast<u8*>(dkMemBlockGetCpuAddr(reinterpret.code));
+    std::memcpy(code, vertex->data(), vertex->size());
+    std::memcpy(code + d24s8_offset, d24s8->data(), d24s8->size());
+    DkShaderMaker shader_maker;
+    dkShaderMakerDefaults(&shader_maker, reinterpret.code, 0);
+    dkShaderInitialize(&reinterpret.vertex, &shader_maker);
+    dkShaderMakerDefaults(&shader_maker, reinterpret.code, d24s8_offset);
+    dkShaderInitialize(&reinterpret.d24s8_to_rgba8, &shader_maker);
+
+    dkMemBlockMakerDefaults(&maker, device, ReinterpretDataSize);
+    maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
+    reinterpret.data = dkMemBlockCreate(&maker);
+    if (reinterpret.data == nullptr) {
+        return false;
+    }
+    reinterpret.data_cpu = static_cast<u8*>(dkMemBlockGetCpuAddr(reinterpret.data));
+    reinterpret.data_gpu = dkMemBlockGetGpuAddr(reinterpret.data);
+
+    DkSampler sampler;
+    dkSamplerDefaults(&sampler);
+    sampler.minFilter = DkFilter_Nearest;
+    sampler.magFilter = DkFilter_Nearest;
+    auto* const sampler_descriptor = reinterpret_cast<DkSamplerDescriptor*>(reinterpret.data_cpu);
+    dkSamplerDescriptorInitialize(sampler_descriptor, &sampler);
+
+    reinterpret.ring.Init(*scheduler, ReinterpretDataSize - ReinterpretRingBase);
+    reinterpret.ready = true;
+    return true;
+}
+
+bool TextureRuntime::ConvertD24S8ToRGBA8(Surface& source, Surface& dest,
+                                         const VideoCore::TextureCopy& copy) {
+    if (source.Image() == nullptr || dest.Image() == nullptr) {
+        return false;
+    }
+    if (!reinterpret.attempted && !CreateReinterpretResources()) {
+        LOG_ERROR(Render, "deko3d: could not create the format reinterpretation shaders");
+    }
+    if (!reinterpret.ready) {
+        return false;
+    }
+
+    const u32 slot =
+        ReinterpretRingBase + reinterpret.ring.Allocate(ReinterpretSlotSize, ReinterpretSlotSize);
+    const Common::Vec2i src_delta{static_cast<int>(copy.src_offset.x - copy.dst_offset.x),
+                                  static_cast<int>(copy.src_offset.y - copy.dst_offset.y)};
+    std::memcpy(reinterpret.data_cpu + slot, &src_delta, sizeof(src_delta));
+
+    const DkImageView depth_view = source.View(true, copy.src_level);
+    DkImageView stencil_view = depth_view;
+    stencil_view.dsSource = DkDsSource_Stencil;
+    auto* const descriptors = reinterpret_cast<DkImageDescriptor*>(
+        reinterpret.data_cpu + slot + ReinterpretDescriptorOffset);
+    dkImageDescriptorInitialize(&descriptors[0], &depth_view, false, false);
+    dkImageDescriptorInitialize(&descriptors[1], &stencil_view, false, false);
+
+    DkCmdBuf cmdbuf = TransferBegin();
+    dkCmdBufBarrier(cmdbuf, DkBarrier_Fragments,
+                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+
+    const DkImageView color_view = dest.View(true, copy.dst_level);
+    const DkImageView* const color_target = &color_view;
+    dkCmdBufBindRenderTargets(cmdbuf, &color_target, 1, nullptr);
+    const DkViewport viewport = {static_cast<float>(copy.dst_offset.x),
+                                 static_cast<float>(copy.dst_offset.y),
+                                 static_cast<float>(copy.extent.width),
+                                 static_cast<float>(copy.extent.height),
+                                 0.0f,
+                                 1.0f};
+    const DkScissor scissor = {copy.dst_offset.x, copy.dst_offset.y, copy.extent.width,
+                               copy.extent.height};
+    dkCmdBufSetViewports(cmdbuf, 0, &viewport, 1);
+    dkCmdBufSetScissors(cmdbuf, 0, &scissor, 1);
+
+    DkRasterizerState rasterizer_state;
+    dkRasterizerStateDefaults(&rasterizer_state);
+    rasterizer_state.cullMode = DkFace_None;
+    DkColorState color_state;
+    dkColorStateDefaults(&color_state);
+    DkColorWriteState color_write_state;
+    dkColorWriteStateDefaults(&color_write_state);
+    DkDepthStencilState depth_stencil_state;
+    dkDepthStencilStateDefaults(&depth_stencil_state);
+    depth_stencil_state.depthTestEnable = false;
+    depth_stencil_state.depthWriteEnable = false;
+    dkCmdBufBindRasterizerState(cmdbuf, &rasterizer_state);
+    dkCmdBufBindColorState(cmdbuf, &color_state);
+    dkCmdBufBindColorWriteState(cmdbuf, &color_write_state);
+    dkCmdBufBindDepthStencilState(cmdbuf, &depth_stencil_state);
+
+    const DkShader* const shaders[2] = {&reinterpret.vertex, &reinterpret.d24s8_to_rgba8};
+    dkCmdBufBindShaders(cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+    dkCmdBufBindImageDescriptorSet(cmdbuf,
+                                   reinterpret.data_gpu + slot + ReinterpretDescriptorOffset, 2);
+    dkCmdBufBindSamplerDescriptorSet(cmdbuf, reinterpret.data_gpu, 1);
+    dkCmdBufBindUniformBuffer(cmdbuf, DkStage_Fragment, 0, reinterpret.data_gpu + slot,
+                              DK_UNIFORM_BUF_ALIGNMENT);
+    const std::array<DkResHandle, 2> handles = {dkMakeTextureHandle(0, 0),
+                                                dkMakeTextureHandle(1, 0)};
+    dkCmdBufBindTextures(cmdbuf, DkStage_Fragment, 0, handles.data(), handles.size());
+    dkCmdBufBindVtxAttribState(cmdbuf, nullptr, 0);
+    dkCmdBufBindVtxBufferState(cmdbuf, nullptr, 0);
+    dkCmdBufDraw(cmdbuf, DkPrimitive_Triangles, 3, 1, 0, 0);
+    reinterpret.ring.Retire();
+
+    TransferEnd();
+    render_pending = true;
+    return true;
 }
 
 void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
@@ -288,15 +487,17 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
     dkCmdBufSetScissors(cmdbuf, 0, &scissor, 1);
 
     if (IsColorType(surface.type)) {
-        dkCmdBufBindRenderTarget(cmdbuf, &view, nullptr);
+        const DkImageView* const color_view = &view;
+        dkCmdBufBindRenderTargets(cmdbuf, &color_view, 1, nullptr);
         const auto& color = clear.value.color;
         dkCmdBufClearColorFloat(cmdbuf, 0, DkColorMask_RGBA, color.r(), color.g(), color.b(),
                                 color.a());
     } else {
-        dkCmdBufBindRenderTarget(cmdbuf, nullptr, &view);
+        dkCmdBufBindRenderTargets(cmdbuf, nullptr, 0, &view);
         dkCmdBufClearDepthStencil(cmdbuf, true, clear.value.depth, 0xFF, clear.value.stencil);
     }
-    TransferSubmit();
+    TransferEnd();
+    render_pending = true;
 }
 
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
@@ -315,7 +516,7 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                       copy.extent.width, copy.extent.height, 1};
         dkCmdBufCopyImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, 0);
     }
-    TransferSubmit();
+    TransferEnd();
     return true;
 }
 
@@ -329,11 +530,11 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
     DkImageView dst_view = dest.View(true, blit.dst_level);
     const DkImageRect src_rect = MakeRect(blit.src_rect, blit.src_layer);
     const DkImageRect dst_rect = MakeRect(blit.dst_rect, blit.dst_layer);
-    const u32 flags = IsColorType(source.type) ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest;
+    const u32 flags = BlitFlags(blit, IsColorType(source.type));
 
     DkCmdBuf cmdbuf = TransferBegin();
     dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
-    TransferSubmit();
+    TransferEnd();
     return true;
 }
 
@@ -366,7 +567,7 @@ void TextureRuntime::GenerateMipmaps(Surface& surface) {
 
         DkCmdBuf cmdbuf = TransferBegin();
         dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
-        TransferSubmit();
+        TransferEnd();
     }
 }
 
@@ -382,6 +583,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
     if (res_scale != 1) {
         Alloc(scaled_image, scaled_allocation, GetScaledWidth(), GetScaledHeight(), levels);
     }
+    UpdateSampleDescriptor();
 }
 
 Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface,
@@ -393,6 +595,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface
         return;
     }
     Alloc(image, allocation, mat->width, mat->height, levels);
+    UpdateSampleDescriptor();
 }
 
 Surface::~Surface() = default;
@@ -411,6 +614,15 @@ void Surface::Alloc(std::unique_ptr<DkImage>& out_image, MemoryAllocation& out_a
     }
     out_image = std::make_unique<DkImage>();
     dkImageInitialize(out_image.get(), &layout, out_alloc.MemBlock(), out_alloc.Offset());
+}
+
+void Surface::UpdateSampleDescriptor() {
+    if (Image() == nullptr) {
+        return;
+    }
+    DkImageView view;
+    dkImageViewDefaults(&view, Image());
+    dkImageDescriptorInitialize(&sample_descriptor, &view, false, false);
 }
 
 DkImageView Surface::View(bool scaled, u32 level) const noexcept {
@@ -433,7 +645,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
 
     DkCmdBuf cmdbuf = runtime->TransferBegin();
     dkCmdBufCopyBufferToImage(cmdbuf, &src, &view, &rect, 0);
-    runtime->TransferSubmit();
+    runtime->TransferEnd();
 
     if (res_scale != 1) {
         const VideoCore::TextureBlit blit = {
@@ -471,9 +683,18 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
     const DkImageRect rect = MakeRect(download.texture_rect);
     const DkCopyBuf dst = {runtime->download_buffer.gpu_addr + download.buffer_offset, 0, 0};
 
+    const DkMemBlock staging_block = runtime->download_buffer.memblock;
+    dkMemBlockFlushCpuCache(staging_block, staging.offset, staging.size);
+
     DkCmdBuf cmdbuf = runtime->TransferBegin();
     dkCmdBufCopyImageToBuffer(cmdbuf, &view, &rect, &dst, 0);
-    runtime->TransferSubmit();
+    constexpr u32 ThreedNop = 0x80000040;
+    dkCmdBufReplayCmds(cmdbuf, &ThreedNop, 1);
+    dkCmdBufBarrier(cmdbuf, DkBarrier_None, DkInvalidateFlags_L2Cache);
+    runtime->TransferEnd();
+    runtime->FlushAndWait();
+    dkMemBlockFlushCpuCache(staging_block, staging.offset, staging.size);
+
 }
 
 void Surface::ScaleUp(u32 new_scale) {
@@ -486,6 +707,7 @@ void Surface::ScaleUp(u32 new_scale) {
     if (!scaled_image) {
         return;
     }
+    UpdateSampleDescriptor();
 
     for (u32 level = 0; level < levels; ++level) {
         const VideoCore::TextureBlit blit = {
@@ -499,11 +721,17 @@ void Surface::ScaleUp(u32 new_scale) {
 }
 
 u32 Surface::GetInternalBytesPerPixel() const {
-    // Deko3D has no 24-bit colour.
-    if (pixel_format == PixelFormat::RGB8) {
+    switch (tuple.format) {
+    case DkImageFormat_RGBA8_Unorm:
+    case DkImageFormat_ZF32:
+    case DkImageFormat_Z24S8:
         return 4;
+    case DkImageFormat_BGR565_Unorm:
+    case DkImageFormat_Z16:
+        return 2;
+    default:
+        return GetFormatBytesPerPixel(pixel_format);
     }
-    return GetFormatBytesPerPixel(pixel_format);
 }
 
 void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
@@ -515,11 +743,11 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
     DkImageView dst_view = View(up_scale, blit.dst_level);
     const DkImageRect src_rect = MakeRect(blit.src_rect, blit.src_layer);
     const DkImageRect dst_rect = MakeRect(blit.dst_rect, blit.dst_layer);
-    const u32 flags = IsColorType(type) ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest;
+    const u32 flags = BlitFlags(blit, IsColorType(type));
 
     DkCmdBuf cmdbuf = runtime->TransferBegin();
     dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
-    runtime->TransferSubmit();
+    runtime->TransferEnd();
 }
 
 Framebuffer::Framebuffer(TextureRuntime&, const VideoCore::FramebufferParams& params,

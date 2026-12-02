@@ -115,11 +115,24 @@ nx_generate_nacp(OUTPUT dekopon.nacp
 )
 
 # Compile deko3d shaders with uam and pack them into the romfs.
-# Do note that the Deko3D backend was never finished and currently isn't planned to be.
 if (ENABLE_DEKO3D)
-    find_program(UAM_EXE NAMES uam
-        PATHS "$ENV{DEVKITPRO}/tools/bin" "${DEVKITPRO}/tools/bin" "/opt/devkitpro/tools/bin"
-        REQUIRED)
+    # This is scuffed but will be replaced with libuamrt whenever I get around
+    # to finishing that
+    find_program(MESON_EXE NAMES meson REQUIRED)
+    find_program(NINJA_EXE NAMES ninja REQUIRED)
+    set(UAM_HOST_DIR "${CMAKE_BINARY_DIR}/uam-host")
+    set(UAM_EXE "${UAM_HOST_DIR}/uam")
+    include(ExternalProject)
+    ExternalProject_Add(uam_host
+        SOURCE_DIR "${UAM_ROOT}"
+        BINARY_DIR "${UAM_HOST_DIR}"
+        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env --unset=CC --unset=CXX --unset=CFLAGS
+            --unset=CXXFLAGS --unset=LDFLAGS
+            "${MESON_EXE}" setup "${UAM_HOST_DIR}" "${UAM_ROOT}" --buildtype=release
+        BUILD_COMMAND "${NINJA_EXE}" -C "${UAM_HOST_DIR}"
+        BUILD_ALWAYS ON
+        BUILD_BYPRODUCTS "${UAM_EXE}"
+        INSTALL_COMMAND "")
 
     set(DK_SHADER_SRC_DIR "${CMAKE_SOURCE_DIR}/src/video_core/renderer_deko3d/shaders")
     set(DK_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")
@@ -133,7 +146,7 @@ if (ENABLE_DEKO3D)
             OUTPUT "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh"
             COMMAND "${UAM_EXE}" -s ${STAGE}
                 -o "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh" "${DK_SHADER_SRC_DIR}/${NAME}.glsl"
-            DEPENDS "${DK_SHADER_SRC_DIR}/${NAME}.glsl"
+            DEPENDS "${DK_SHADER_SRC_DIR}/${NAME}.glsl" uam_host "${UAM_EXE}"
             COMMENT "uam ${STAGE}: ${NAME}.glsl -> ${NAME}.dksh"
             VERBATIM
         )
@@ -142,6 +155,8 @@ if (ENABLE_DEKO3D)
 
     dk_add_shader(present_vsh vert)
     dk_add_shader(present_fsh frag)
+    dk_add_shader(overlay_vsh vert)
+    dk_add_shader(overlay_fsh frag)
     dk_add_shader(ubershader_vsh vert)
     dk_add_shader(ubershader_fsh frag)
 

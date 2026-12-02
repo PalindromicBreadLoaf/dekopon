@@ -15,4 +15,10 @@ namespace Deko3D {
     return (value + alignment - 1) & ~(alignment - 1);
 }
 
+inline void SetClipSpaceYDown(DkCmdBuf cmdbuf) {
+    static constexpr DkViewportSwizzle swizzle = {DkSwizzle_PositiveX, DkSwizzle_NegativeY,
+                                                  DkSwizzle_PositiveZ, DkSwizzle_PositiveW};
+    dkCmdBufSetViewportSwizzles(cmdbuf, 0, &swizzle, 1);
+}
+
 } // namespace Deko3D
