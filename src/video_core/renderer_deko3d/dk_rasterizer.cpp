@@ -129,6 +129,7 @@ RasterizerDeko3D::RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore&
         .has_blend_minmax_factor = true,
         .has_minus_one_to_one_range = false,
         .has_logic_op = true,
+        .implicit_tex_lod = true,
         .is_vulkan = false,
     };
 
@@ -299,6 +300,32 @@ u8* RasterizerDeko3D::MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32
         *out_wrapped = wrapped;
     }
     return buf.cpu_addr + out_offset;
+}
+
+void RasterizerDeko3D::SyncDepthRange() {
+    // PICA depth is offset - scale * z_ndc, so an affine map viewport can apply itself. Ranges
+    // outside [0, 1] keep standard shader computation.
+    const float scale = Pica::f24::FromRaw(regs.rasterizer.viewport_depth_range).ToFloat32();
+    const float offset = Pica::f24::FromRaw(regs.rasterizer.viewport_depth_near_plane).ToFloat32();
+    const float far = offset - scale;
+    depth_from_viewport = offset >= 0.0f && offset <= 1.0f && far >= 0.0f && far <= 1.0f;
+    if (depth_from_viewport) {
+        viewport_near = offset;
+        viewport_far = far;
+        if (fs_data.depth_scale != -1.0f || fs_data.depth_offset != 0.0f) {
+            fs_data.depth_scale = -1.0f;
+            fs_data.depth_offset = 0.0f;
+            fs_data_dirty = true;
+        }
+    } else {
+        viewport_near = 0.0f;
+        viewport_far = 1.0f;
+        if (fs_data.depth_scale != scale || fs_data.depth_offset != offset) {
+            fs_data.depth_scale = scale;
+            fs_data.depth_offset = offset;
+            fs_data_dirty = true;
+        }
+    }
 }
 
 void RasterizerDeko3D::SyncFixedState() {
@@ -724,16 +751,19 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
         return nullptr;
     }
 
-    const u64 hash = fs_config.Hash();
+    constexpr u64 FragDepthVariantSalt = 0x9e3779b97f4a7c15ULL;
+    const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt);
     if (const auto it = fragment_shaders.find(hash); it != fragment_shaders.end()) {
         return it->second ? &*it->second : nullptr;
     }
 
     const std::string name = fmt::format("fs_{:016x}", hash);
     std::string source = "#version 460\n";
+    Pica::Shader::Profile profile = fs_profile;
+    profile.depth_from_viewport = depth_from_viewport;
     source += Pica::Shader::Generator::GLSL::GenerateFragmentShader(fs_config,
                                                                     Pica::Shader::UserConfig{},
-                                                                    fs_profile);
+                                                                    profile);
     const auto dksh =
         ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment, source, name);
 
@@ -1021,6 +1051,7 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
 
     SyncDrawUniforms();
     SyncFixedState();
+    SyncDepthRange();
 
     const bool shadow_rendering = regs.framebuffer.IsShadowRendering();
     const bool has_stencil = regs.framebuffer.HasStencil();
@@ -1174,8 +1205,8 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
                                  static_cast<float>(viewport_info.y),
                                  static_cast<float>(viewport_info.width),
                                  static_cast<float>(viewport_info.height),
-                                 0.0f,
-                                 1.0f};
+                                 viewport_near,
+                                 viewport_far};
     const auto draw_rect = fb_helper.DrawRect();
     const DkScissor scissor_rect = {draw_rect.left, draw_rect.bottom, draw_rect.GetWidth(),
                                     draw_rect.GetHeight()};

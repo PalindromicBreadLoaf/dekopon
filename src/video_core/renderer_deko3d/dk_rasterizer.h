@@ -120,6 +120,7 @@ private:
     void Draw(bool accelerate, bool is_indexed);
     /// Fills the fixed-function state objects from PICA registers.
     void SyncFixedState();
+    void SyncDepthRange();
     /// Resolves texture units against the cache.
     void PrepareTextureUnits();
     const Surface& GetTextureCube(const Pica::TexturingRegs::FullTextureConfig& texture);
@@ -154,6 +155,9 @@ private:
     bool shaders_ok = false;
 
     Pica::Shader::Profile fs_profile{};
+    bool depth_from_viewport = false;
+    float viewport_near = 0.0f;
+    float viewport_far = 1.0f;
     // Specialised fragment shaders keyed by canonical FSConfig hash.
     std::unordered_map<u64, std::optional<DkShader>> fragment_shaders;
     // Decompiled vertex shaders keyed by PicaVSConfig hash.
