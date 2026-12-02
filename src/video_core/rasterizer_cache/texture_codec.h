@@ -5,6 +5,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <span>
 #include "common/alignment.h"
@@ -85,33 +86,36 @@ constexpr void DecodePixel4(u32 x, u32 y, const u8* source_tile, u8* dest_pixel)
 }
 
 template <PixelFormat format>
-constexpr void DecodePixelETC1(u32 x, u32 y, const u8* source_tile, u8* dest_pixel) {
-    constexpr u32 subtile_width = 4;
-    constexpr u32 subtile_height = 4;
+void DecodeTileETC1(u32 stride, const u8* source_tile, u8* linear_tile) {
     constexpr bool has_alpha = format == PixelFormat::ETC1A4;
     constexpr std::size_t subtile_size = has_alpha ? 16 : 8;
 
-    const u32 subtile_index = (x / subtile_width) + 2 * (y / subtile_height);
-    x %= subtile_width;
-    y %= subtile_height;
+    std::array<u32, 16> texels;
+    for (u32 subtile = 0; subtile < 4; ++subtile) {
+        const u8* subtile_ptr = source_tile + subtile * subtile_size;
+        u64 packed_alpha = 0;
+        if constexpr (has_alpha) {
+            packed_alpha = MakeInt<u64_le>(subtile_ptr);
+            subtile_ptr += sizeof(u64);
+        }
+        Pica::Texture::DecodeETC1Subtile(MakeInt<u64_le>(subtile_ptr), texels);
 
-    const u8* subtile_ptr = source_tile + subtile_index * subtile_size;
-
-    u8 alpha = 255;
-    if constexpr (has_alpha) {
-        u64_le packed_alpha;
-        std::memcpy(&packed_alpha, subtile_ptr, sizeof(u64));
-        subtile_ptr += sizeof(u64);
-
-        alpha = Common::Color::Convert4To8((packed_alpha >> (4 * (x * subtile_width + y))) & 0xF);
+        const u32 x0 = (subtile & 1) * 4;
+        const u32 y0 = (subtile >> 1) * 4;
+        for (u32 y = 0; y < 4; ++y) {
+            u8* row = linear_tile + ((7 - (y0 + y)) * stride + x0) * 4;
+            for (u32 x = 0; x < 4; ++x) {
+                const u32 texel_index = 4 * x + y;
+                u32 texel = texels[texel_index];
+                if constexpr (has_alpha) {
+                    const u8 alpha = Common::Color::Convert4To8(
+                        static_cast<u8>((packed_alpha >> (4 * texel_index)) & 0xF));
+                    texel = (texel & 0x00FFFFFFu) | (static_cast<u32>(alpha) << 24);
+                }
+                std::memcpy(row + x * 4, &texel, sizeof(texel));
+            }
+        }
     }
-
-    const u64_le subtile_data = MakeInt<u64_le>(subtile_ptr);
-    const auto rgb = Pica::Texture::SampleETC1Subtile(subtile_data, x, y);
-
-    // Copy the uncompressed pixel to the destination
-    std::memcpy(dest_pixel, rgb.AsArray(), 3);
-    dest_pixel[3] = alpha;
 }
 
 template <PixelFormat format, bool converted>
@@ -196,6 +200,16 @@ constexpr void EncodePixel4(u32 x, u32 y, const u8* source_pixel, u8* dest_tile_
     }
 }
 
+inline constexpr auto MortonTileLut = [] {
+    std::array<u8, 64> lut{};
+    for (u32 y = 0; y < 8; y++) {
+        for (u32 x = 0; x < 8; x++) {
+            lut[y * 8 + x] = static_cast<u8>(VideoCore::MortonInterleave(x, y));
+        }
+    }
+    return lut;
+}();
+
 template <bool morton_to_linear, PixelFormat format, bool converted>
 constexpr void MortonCopyTile(u32 stride, std::span<u8> tile_buffer, std::span<u8> linear_buffer) {
     constexpr u32 bytes_per_pixel = GetFormatBpp(format) / 8;
@@ -203,25 +217,30 @@ constexpr void MortonCopyTile(u32 stride, std::span<u8> tile_buffer, std::span<u
     constexpr bool is_compressed = format == PixelFormat::ETC1 || format == PixelFormat::ETC1A4;
     constexpr bool is_4bit = format == PixelFormat::I4 || format == PixelFormat::A4;
 
+    if constexpr (morton_to_linear && is_compressed) {
+        static_assert(linear_bytes_per_pixel == 4);
+        DecodeTileETC1<format>(stride, tile_buffer.data(), linear_buffer.data());
+        return;
+    }
+
+    u8* const tile = tile_buffer.data();
     for (u32 y = 0; y < 8; y++) {
+        u8* const linear_row = linear_buffer.data() + (7 - y) * stride * linear_bytes_per_pixel;
+        const u8* const morton_row = &MortonTileLut[y * 8];
         for (u32 x = 0; x < 8; x++) {
-            const auto tiled_pixel = tile_buffer.subspan(
-                VideoCore::MortonInterleave(x, y) * bytes_per_pixel, bytes_per_pixel);
-            const auto linear_pixel = linear_buffer.subspan(
-                ((7 - y) * stride + x) * linear_bytes_per_pixel, linear_bytes_per_pixel);
+            u8* const tiled_pixel = tile + morton_row[x] * bytes_per_pixel;
+            u8* const linear_pixel = linear_row + x * linear_bytes_per_pixel;
             if constexpr (morton_to_linear) {
-                if constexpr (is_compressed) {
-                    DecodePixelETC1<format>(x, y, tile_buffer.data(), linear_pixel.data());
-                } else if constexpr (is_4bit) {
-                    DecodePixel4<format>(x, y, tile_buffer.data(), linear_pixel.data());
+                if constexpr (is_4bit) {
+                    DecodePixel4<format>(x, y, tile, linear_pixel);
                 } else {
-                    DecodePixel<format, converted>(tiled_pixel.data(), linear_pixel.data());
+                    DecodePixel<format, converted>(tiled_pixel, linear_pixel);
                 }
             } else {
                 if constexpr (is_4bit) {
-                    EncodePixel4<format>(x, y, linear_pixel.data(), tile_buffer.data());
+                    EncodePixel4<format>(x, y, linear_pixel, tile);
                 } else {
-                    EncodePixel<format, converted>(linear_pixel.data(), tiled_pixel.data());
+                    EncodePixel<format, converted>(linear_pixel, tiled_pixel);
                 }
             }
         }
