@@ -6,6 +6,7 @@
 #include <array>
 #include <cstring>
 #include "common/assert.h"
+#include "common/horizon_profiling.h"
 #include "common/logging/log.h"
 #include "video_core/custom_textures/material.h"
 #include "video_core/rasterizer_cache/sampler_params.h"
@@ -248,8 +249,9 @@ void TextureRuntime::EnsureStaging(StagingBuffer& buffer, u32 size) {
     CreateStaging(buffer, std::max(size, buffer.size * 2));
 }
 
-DkCmdBuf TextureRuntime::TransferBegin() {
+DkCmdBuf TextureRuntime::TransferBegin(GpuWork work) {
     DkCmdBuf cmdbuf = scheduler->CmdBuf();
+    scheduler->MarkWork(work);
     if (std::exchange(render_pending, false)) {
         dkCmdBufBarrier(cmdbuf, DkBarrier_Primitives, 0);
     }
@@ -420,7 +422,7 @@ bool TextureRuntime::ConvertD24S8ToRGBA8(Surface& source, Surface& dest,
     dkImageDescriptorInitialize(&descriptors[0], &depth_view, false, false);
     dkImageDescriptorInitialize(&descriptors[1], &stencil_view, false, false);
 
-    DkCmdBuf cmdbuf = TransferBegin();
+    DkCmdBuf cmdbuf = TransferBegin(GpuWork::Reinterpret);
     dkCmdBufBarrier(cmdbuf, DkBarrier_Fragments,
                     DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
 
@@ -482,7 +484,7 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
     DkImageView view = surface.View(true, clear.texture_level);
     const auto& rect = clear.texture_rect;
 
-    DkCmdBuf cmdbuf = TransferBegin();
+    DkCmdBuf cmdbuf = TransferBegin(GpuWork::Clear);
     const DkViewport viewport = {static_cast<float>(rect.left), static_cast<float>(rect.bottom),
                                  static_cast<float>(rect.GetWidth()),
                                  static_cast<float>(rect.GetHeight()), 0.0f, 1.0f};
@@ -510,7 +512,7 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
         return false;
     }
 
-    DkCmdBuf cmdbuf = TransferBegin();
+    DkCmdBuf cmdbuf = TransferBegin(GpuWork::Copy);
     for (const auto& copy : copies) {
         DkImageView src_view = source.View(true, copy.src_level);
         DkImageView dst_view = dest.View(true, copy.dst_level);
@@ -536,7 +538,7 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
     const DkImageRect dst_rect = MakeRect(blit.dst_rect, blit.dst_layer);
     const u32 flags = BlitFlags(blit, IsColorType(source.type));
 
-    DkCmdBuf cmdbuf = TransferBegin();
+    DkCmdBuf cmdbuf = TransferBegin(GpuWork::Blit);
     dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
     TransferEnd();
     return true;
@@ -569,7 +571,7 @@ void TextureRuntime::GenerateMipmaps(Surface& surface) {
         const DkImageRect dst_rect = {0, 0, 0, std::max(base_width >> level, 1u),
                                       std::max(base_height >> level, 1u), 1};
 
-        DkCmdBuf cmdbuf = TransferBegin();
+        DkCmdBuf cmdbuf = TransferBegin(GpuWork::Blit);
         dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
         TransferEnd();
     }
@@ -649,7 +651,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
     const DkCopyBuf src = {runtime->upload_buffer.gpu_addr + upload.buffer_offset, 0, 0};
     dkMemBlockFlushCpuCache(runtime->upload_buffer.memblock, staging.offset, staging.size);
 
-    DkCmdBuf cmdbuf = runtime->TransferBegin();
+    DkCmdBuf cmdbuf = runtime->TransferBegin(GpuWork::Upload);
     dkCmdBufCopyBufferToImage(cmdbuf, &src, &view, &rect, 0);
     runtime->TransferEnd();
 
@@ -692,13 +694,15 @@ void Surface::Download(const VideoCore::BufferTextureCopy& download,
     const DkMemBlock staging_block = runtime->download_buffer.memblock;
     dkMemBlockFlushCpuCache(staging_block, staging.offset, staging.size);
 
-    DkCmdBuf cmdbuf = runtime->TransferBegin();
+    DkCmdBuf cmdbuf = runtime->TransferBegin(GpuWork::Download);
     dkCmdBufCopyImageToBuffer(cmdbuf, &view, &rect, &dst, 0);
     constexpr u32 ThreedNop = 0x80000040;
     dkCmdBufReplayCmds(cmdbuf, &ThreedNop, 1);
     dkCmdBufBarrier(cmdbuf, DkBarrier_None, DkInvalidateFlags_L2Cache);
     runtime->download_buffer.ring.Retire();
     runtime->TransferEnd();
+    static Common::HorizonProfiling::Counter downloads{"dk.downloads"};
+    downloads.Add();
     runtime->FlushAndWait();
     dkMemBlockFlushCpuCache(staging_block, staging.offset, staging.size);
 
@@ -752,7 +756,7 @@ void Surface::BlitScale(const VideoCore::TextureBlit& blit, bool up_scale) {
     const DkImageRect dst_rect = MakeRect(blit.dst_rect, blit.dst_layer);
     const u32 flags = BlitFlags(blit, IsColorType(type));
 
-    DkCmdBuf cmdbuf = runtime->TransferBegin();
+    DkCmdBuf cmdbuf = runtime->TransferBegin(GpuWork::Blit);
     dkCmdBufBlitImage(cmdbuf, &src_view, &src_rect, &dst_view, &dst_rect, flags, 0);
     runtime->TransferEnd();
 }

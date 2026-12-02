@@ -12,6 +12,7 @@
 #include <vector>
 #include <string>
 #include <fmt/format.h>
+#include "common/horizon_profiling.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
 #include "common/settings.h"
@@ -297,6 +298,17 @@ u8* RasterizerDeko3D::MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32
     }
     bool wrapped = false;
     out_offset = buf.ring.Allocate(bytes, alignment, &wrapped);
+    if (wrapped) {
+        static Common::HorizonProfiling::Counter stream_wraps{"dk.wraps.stream"};
+        static Common::HorizonProfiling::Counter uniform_wraps{"dk.wraps.uniform"};
+        static Common::HorizonProfiling::Counter lut_wraps{"dk.wraps.lut"};
+        static Common::HorizonProfiling::Counter lut_lf_wraps{"dk.wraps.lut_lf"};
+        (&buf == &stream_buffer    ? stream_wraps
+         : &buf == &uniform_buffer ? uniform_wraps
+         : &buf == &texture_buffer ? lut_wraps
+                                   : lut_lf_wraps)
+            .Add();
+    }
     if (wrapped && &buf == &uniform_buffer) {
         uniforms_stale = true;
     }
@@ -1199,6 +1211,7 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     MICROPROFILE_SCOPE(Deko3D_Record);
 
     DkCmdBuf cb = scheduler.CmdBuf();
+    scheduler.MarkWork(use_uber ? GpuWork::UberDraw : GpuWork::Draw);
     if (bound_generation != scheduler.StateGeneration()) {
         bound_generation = scheduler.StateGeneration();
         InvalidateBoundState();
@@ -1394,6 +1407,8 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         list_tick = scheduler.CurrentTick();
         draws_in_list = 0;
     }
+    static Common::HorizonProfiling::Counter draws{"dk.draws"};
+    draws.Add();
     if (++draws_in_list >= MaxDrawsPerList) {
         scheduler.Flush();
     }

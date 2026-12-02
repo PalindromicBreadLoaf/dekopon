@@ -125,7 +125,7 @@ private:
     };
 
     /// Returns the shared command buffer for recording a transfer.
-    DkCmdBuf TransferBegin();
+    DkCmdBuf TransferBegin(GpuWork work);
     void TransferEnd();
     void FlushAndWait();
 

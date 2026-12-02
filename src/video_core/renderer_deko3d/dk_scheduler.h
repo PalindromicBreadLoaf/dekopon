@@ -13,6 +13,8 @@ namespace Deko3D {
 
 // Owns the one command buffer every rasterizer draw and texture transfer records into.
 
+enum class GpuWork : u8 { Other, Draw, UberDraw, Clear, Blit, Copy, Upload, Download, Reinterpret, Count };
+
 class Scheduler {
 public:
     explicit Scheduler(DkDevice device, DkQueue queue);
@@ -42,6 +44,9 @@ public:
 
     void Finish();
 
+    /// Attributes GPU time from here on to `work`.
+    void MarkWork(GpuWork work);
+
     /// Bump on every flush.
     [[nodiscard]] u64 StateGeneration() const noexcept {
         return current_tick;
@@ -65,6 +70,8 @@ private:
 
     void BeginList();
     void KickSubmitted();
+    void ReportTimestamp(u32 index);
+    void CollectTimestamps(u64 tick);
     static void AddMemoryCallback(void* user, DkCmdBuf cmdbuf, size_t min_size);
     void AttachNextChunk(size_t min_size);
 
@@ -82,6 +89,20 @@ private:
     u64 current_tick = 1;
     u64 completed_tick = 0;
     u64 kicked_tick = 0;
+
+    static constexpr u32 MaxMarksPerList = 64;
+    static constexpr u32 ReportsPerList = MaxMarksPerList + 3;
+    struct ListMarks {
+        std::array<GpuWork, MaxMarksPerList> work{};
+        u32 count = 0;
+    };
+    DkMemBlock timestamp_memblock = nullptr;
+    std::array<ListMarks, NumFences> list_marks{};
+    ListMarks open_marks{};
+    GpuWork current_work = GpuWork::Other;
+    u64 last_list_end = 0;
+    u64 last_fragments = 0;
+    u64 last_samples = 0;
 };
 
 // Sub-allocates a GPU-visible region linearly.
