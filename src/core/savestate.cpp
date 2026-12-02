@@ -3,7 +3,11 @@
 // Refer to the license.txt file included.
 
 #include <chrono>
+#include <istream>
+#include <span>
 #include <sstream>
+#include <streambuf>
+#include <string_view>
 #include <cryptopp/hex.h>
 #include <fmt/ranges.h>
 #include "common/archives.h"
@@ -37,6 +41,14 @@ static_assert(sizeof(CSTHeader) == 256, "CSTHeader should be 256 bytes");
 #pragma pack(pop)
 
 constexpr std::array<u8, 4> header_magic_bytes{{'C', 'S', 'T', 0x1B}};
+
+class InputBuffer : public std::streambuf {
+public:
+    explicit InputBuffer(std::vector<u8>& data) {
+        char* begin = reinterpret_cast<char*>(data.data());
+        setg(begin, begin, begin + data.size());
+    }
+};
 
 std::string GetSaveStatePath(u64 program_id, u64 movie_id, u32 slot) {
     if (movie_id) {
@@ -157,7 +169,7 @@ void System::SaveState(u32 slot) const {
     oarchive oa{sstream};
     oa&* this;
 
-    const std::string& str{sstream.str()};
+    const std::string_view str = sstream.view();
     const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
     auto buffer = Common::Compression::CompressDataZSTDDefault(data);
 
@@ -233,10 +245,8 @@ void System::LoadState(u32 slot) {
         }
         decompressed = Common::Compression::DecompressDataZSTD(buffer);
     }
-    std::istringstream sstream{
-        std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},
-        std::ios_base::binary};
-    decompressed.clear();
+    InputBuffer streambuf{decompressed};
+    std::istream sstream{&streambuf};
 
     // Deserialize
     iarchive ia{sstream};
@@ -249,7 +259,7 @@ std::vector<u8> System::SaveStateBuffer() const {
     oarchive oa{sstream};
     oa&* this;
 
-    const std::string& str{sstream.str()};
+    const std::string_view str = sstream.view();
     const auto data = std::span<const u8>{reinterpret_cast<const u8*>(str.data()), str.size()};
     auto buffer = Common::Compression::CompressDataZSTDDefault(data);
 
@@ -306,13 +316,11 @@ bool System::LoadStateBuffer(std::vector<u8> buffer) {
         return false;
     }
 
-    std::vector<u8> state(buffer.begin() + sizeof(CSTHeader), buffer.end());
-    auto decompressed = Common::Compression::DecompressDataZSTD(state);
+    auto decompressed = Common::Compression::DecompressDataZSTD(
+        std::span<const u8>{buffer}.subspan(sizeof(CSTHeader)));
 
-    std::istringstream sstream{
-        std::string{reinterpret_cast<char*>(decompressed.data()), decompressed.size()},
-        std::ios_base::binary};
-    decompressed.clear();
+    InputBuffer streambuf{decompressed};
+    std::istream sstream{&streambuf};
 
     // Deserialize
     iarchive ia{sstream};
