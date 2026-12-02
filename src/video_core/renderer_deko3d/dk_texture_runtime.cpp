@@ -201,6 +201,7 @@ TextureRuntime::TextureRuntime(DkDevice device_, DkQueue queue_)
     data_pool = std::make_unique<MemoryPool>(
         device, DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached);
 
+    upload_buffer.cpu_cached = true;
     CreateStaging(upload_buffer, InitialStagingSize);
     download_buffer.cpu_cached = true;
     CreateStaging(download_buffer, InitialStagingSize);
@@ -646,6 +647,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
     DkImageView view = View(false, upload.texture_level);
     const DkImageRect rect = MakeRect(upload.texture_rect);
     const DkCopyBuf src = {runtime->upload_buffer.gpu_addr + upload.buffer_offset, 0, 0};
+    dkMemBlockFlushCpuCache(runtime->upload_buffer.memblock, staging.offset, staging.size);
 
     DkCmdBuf cmdbuf = runtime->TransferBegin();
     dkCmdBufCopyBufferToImage(cmdbuf, &src, &view, &rect, 0);
