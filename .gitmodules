@@ -124,3 +124,7 @@
 [submodule "microtar"]
 	path = externals/microtar
 	url = https://github.com/azahar-emu/microtar
+[submodule "externals/lsfg-nx"]
+	path = externals/lsfg-nx
+	url = https://github.com/PalindromicBreadLoaf/lsfg-nx.git
+	branch = master

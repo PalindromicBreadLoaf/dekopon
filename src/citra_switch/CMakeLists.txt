@@ -81,7 +81,7 @@ set(DEKOPON_DEKO3D_LIBRARY "${DEKO3D_RELEASE_LIBRARY}" CACHE FILEPATH
     "deko3d archive linked into the NRO, e.g. a debug libdeko3dd.a")
 target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
 
-if (ENABLE_LSFG)
+if (ENABLE_LSFG AND ENABLE_VULKAN)
     target_link_libraries(citra_switch PRIVATE vulkan-headers)
 endif()
 

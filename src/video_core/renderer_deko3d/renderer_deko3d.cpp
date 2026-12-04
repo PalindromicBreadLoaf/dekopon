@@ -14,6 +14,8 @@
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
 #include "core/memory.h"
+#include "core/perf_stats.h"
+#include "video_core/frame_generation.h"
 #include "video_core/overlay.h"
 #include "video_core/overlay_geometry.h"
 #include "video_core/pica/pica_core.h"
@@ -33,9 +35,14 @@ constexpr u32 StagingMemorySize = 2 * 1024 * 1024;
 constexpr u32 VertexMemorySize = 64 * 1024;
 constexpr u32 StagingAlignment = 256;
 
-// One image descriptor per screen.
 constexpr u32 FontImageSlot = RendererDeko3D::NumScreens;
-constexpr u32 NumImageDescriptors = RendererDeko3D::NumScreens + 1;
+constexpr u32 FgRealImageSlot = FontImageSlot + 1;
+constexpr u32 FgGeneratedImageSlot = FgRealImageSlot + 1;
+constexpr u32 MaxGeneratedFrames = 3;
+constexpr u32 NumImageDescriptors = FgGeneratedImageSlot + MaxGeneratedFrames;
+#ifdef ENABLE_LSFG
+static_assert(MaxGeneratedFrames == FrameGenerator::MaxGeneratedFrames);
+#endif
 constexpr u32 NumSamplers = 1;
 constexpr u32 SamplerSlot = 0;
 
@@ -123,6 +130,9 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
     DkQueueMaker queue_maker;
     dkQueueMakerDefaults(&queue_maker, device);
     queue_maker.flags = DkQueueFlags_Graphics | DkQueueFlags_DisableZcull;
+#ifdef ENABLE_LSFG
+    queue_maker.flags |= DkQueueFlags_Compute;
+#endif
     queue_maker.perWarpScratchMemorySize = UamMaxPerWarpScratch;
     queue = dkQueueCreate(&queue_maker);
 
@@ -536,10 +546,10 @@ void RendererDeko3D::PrepareScreens(FrameContext& frame) {
 }
 
 void RendererDeko3D::DrawScreenQuad(FrameContext& frame, u32 image_slot,
-                                    const ScreenTexture& screen,
-                                    const Common::Rectangle<u32>& rect) {
-    const auto ndc_x = [this](float px) { return px / static_cast<float>(fb_width) * 2.0f - 1.0f; };
-    const auto ndc_y = [this](float py) { return py / static_cast<float>(fb_height) * 2.0f - 1.0f; };
+                                    const ScreenTexture& screen, const Common::Rectangle<u32>& rect,
+                                    u32 width, u32 height) {
+    const auto ndc_x = [width](float px) { return px / static_cast<float>(width) * 2.0f - 1.0f; };
+    const auto ndc_y = [height](float py) { return py / static_cast<float>(height) * 2.0f - 1.0f; };
 
     const float x0 = ndc_x(static_cast<float>(rect.left));
     const float x1 = ndc_x(static_cast<float>(rect.right));
@@ -547,19 +557,36 @@ void RendererDeko3D::DrawScreenQuad(FrameContext& frame, u32 image_slot,
     const float y1 = ndc_y(static_cast<float>(rect.bottom));
 
     // Texcoords are transposed (U<->window-Y, V<->window-X).
-    const PresentVertex vertices[4] = {
-        {{x0, y0}, {screen.u_top, screen.v_left}},
-        {{x1, y0}, {screen.u_top, screen.v_right}},
-        {{x0, y1}, {screen.u_bottom, screen.v_left}},
-        {{x1, y1}, {screen.u_bottom, screen.v_right}},
-    };
+    DrawQuad(frame, image_slot,
+             {
+                 x0,
+                 y0,
+                 screen.u_top,
+                 screen.v_left,
+                 x1,
+                 y0,
+                 screen.u_top,
+                 screen.v_right,
+                 x0,
+                 y1,
+                 screen.u_bottom,
+                 screen.v_left,
+                 x1,
+                 y1,
+                 screen.u_bottom,
+                 screen.v_right,
+             });
+}
 
+void RendererDeko3D::DrawQuad(FrameContext& frame, u32 image_slot,
+                              const std::array<float, 16>& vertices) {
+    static_assert(sizeof(vertices) == 4 * sizeof(PresentVertex));
     frame.vertex_offset = AlignUp(frame.vertex_offset, static_cast<u32>(sizeof(PresentVertex)));
     if (frame.vertex_offset + sizeof(vertices) > VertexMemorySize) {
         frame.vertex_offset = 0;
     }
     std::memcpy(static_cast<u8*>(dkMemBlockGetCpuAddr(frame.vertex_memblock)) + frame.vertex_offset,
-                vertices, sizeof(vertices));
+                vertices.data(), sizeof(vertices));
     const DkGpuAddr vertex_addr =
         dkMemBlockGetGpuAddr(frame.vertex_memblock) + frame.vertex_offset;
     frame.vertex_offset += sizeof(vertices);
@@ -640,98 +667,95 @@ void RendererDeko3D::DrawOverlays(FrameContext& frame) {
     dkCmdBufBindTextures(frame.cmdbuf, DkStage_Fragment, 0, &font_handle, 1);
     dkCmdBufBindUniformBuffer(frame.cmdbuf, DkStage_Fragment, 0,
                               dkMemBlockGetGpuAddr(frame.overlay_memblock), OverlayUniformSize);
-    frame.overlay_offset = OverlayUniformSize;
+    frame.overlay_offset = std::max(frame.overlay_offset, OverlayUniformSize);
 
     for (const auto& overlay : overlays) {
         DrawOverlay(frame, overlay);
     }
 }
 
-void RendererDeko3D::Present(FrameContext& frame) {
-    const int slot = dkQueueAcquireImage(queue, swapchain);
+void RendererDeko3D::PushPresentDescriptors(FrameContext& frame) {
+    for (u32 i = 0; i < NumScreens; ++i) {
+        if (frame.screens[i].valid) {
+            dkCmdBufPushData(frame.cmdbuf,
+                             frame.image_descriptor_set + i * sizeof(DkImageDescriptor),
+                             &frame.screens[i].present_descriptor, sizeof(DkImageDescriptor));
+        }
+    }
+    if (overlay_font_ok) {
+        dkCmdBufPushData(frame.cmdbuf,
+                         frame.image_descriptor_set + FontImageSlot * sizeof(DkImageDescriptor),
+                         &overlay_font_descriptor, sizeof(DkImageDescriptor));
+    }
+}
 
+void RendererDeko3D::BindPresentState(FrameContext& frame) {
+    DkRasterizerState rasterizer_state;
+    DkColorState color_state;
+    DkColorWriteState color_write_state;
+    dkRasterizerStateDefaults(&rasterizer_state);
+    dkColorStateDefaults(&color_state);
+    dkColorWriteStateDefaults(&color_write_state);
+    rasterizer_state.cullMode = DkFace_None;
+    dkCmdBufBindRasterizerState(frame.cmdbuf, &rasterizer_state);
+    dkCmdBufBindColorState(frame.cmdbuf, &color_state);
+    dkCmdBufBindColorWriteState(frame.cmdbuf, &color_write_state);
+
+    DkDepthStencilState depth_state;
+    dkDepthStencilStateDefaults(&depth_state);
+    depth_state.depthTestEnable = false;
+    depth_state.depthWriteEnable = false;
+    dkCmdBufBindDepthStencilState(frame.cmdbuf, &depth_state);
+
+    const DkShader* shaders[2] = {&present_vsh, &present_fsh};
+    dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+    dkCmdBufBindImageDescriptorSet(frame.cmdbuf, frame.image_descriptor_set, NumImageDescriptors);
+    dkCmdBufBindSamplerDescriptorSet(frame.cmdbuf, frame.sampler_descriptor_set, NumSamplers);
+
+    static const DkVtxAttribState attribs[2] = {
+        {0, 0, offsetof(PresentVertex, position), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+        {0, 0, offsetof(PresentVertex, tex_coord), DkVtxAttribSize_2x32, DkVtxAttribType_Float, 0},
+    };
+    static const DkVtxBufferState buffer_state = {sizeof(PresentVertex), 0};
+    dkCmdBufBindVtxAttribState(frame.cmdbuf, attribs, 2);
+    dkCmdBufBindVtxBufferState(frame.cmdbuf, &buffer_state, 1);
+}
+
+void RendererDeko3D::BeginTarget(FrameContext& frame, const DkImage& image, u32 width, u32 height) {
     DkImageView target_view;
-    dkImageViewDefaults(&target_view, &framebuffers[slot]);
+    dkImageViewDefaults(&target_view, &image);
     dkCmdBufBindRenderTarget(frame.cmdbuf, &target_view, nullptr);
 
-    const DkViewport viewport = {
-        0.0f, 0.0f, static_cast<float>(fb_width), static_cast<float>(fb_height), 0.0f, 1.0f};
-    const DkScissor scissor = {0, 0, fb_width, fb_height};
+    const DkViewport viewport = {0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height),
+                                 0.0f, 1.0f};
+    const DkScissor scissor = {0, 0, width, height};
     dkCmdBufSetViewports(frame.cmdbuf, 0, &viewport, 1);
     SetClipSpaceYDown(frame.cmdbuf);
     dkCmdBufSetScissors(frame.cmdbuf, 0, &scissor, 1);
-    dkCmdBufClearColorFloat(frame.cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+}
 
-    if (shaders_ok) {
-        // Make sure the uploads and descriptor writes are visible to the sampler before drawing.
-        for (u32 i = 0; i < NumScreens; ++i) {
-            if (frame.screens[i].valid) {
-                dkCmdBufPushData(frame.cmdbuf,
-                                 frame.image_descriptor_set + i * sizeof(DkImageDescriptor),
-                                 &frame.screens[i].present_descriptor,
-                                 sizeof(DkImageDescriptor));
-            }
-        }
-        if (overlay_font_ok) {
-            dkCmdBufPushData(frame.cmdbuf,
-                             frame.image_descriptor_set + FontImageSlot * sizeof(DkImageDescriptor),
-                             &overlay_font_descriptor, sizeof(DkImageDescriptor));
-        }
-        dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Full,
-                        DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
-
-        DkRasterizerState rasterizer_state;
-        DkColorState color_state;
-        DkColorWriteState color_write_state;
-        dkRasterizerStateDefaults(&rasterizer_state);
-        dkColorStateDefaults(&color_state);
-        dkColorWriteStateDefaults(&color_write_state);
-        rasterizer_state.cullMode = DkFace_None;
-        dkCmdBufBindRasterizerState(frame.cmdbuf, &rasterizer_state);
-        dkCmdBufBindColorState(frame.cmdbuf, &color_state);
-        dkCmdBufBindColorWriteState(frame.cmdbuf, &color_write_state);
-
-        DkDepthStencilState depth_state;
-        dkDepthStencilStateDefaults(&depth_state);
-        depth_state.depthTestEnable = false;
-        depth_state.depthWriteEnable = false;
-        dkCmdBufBindDepthStencilState(frame.cmdbuf, &depth_state);
-
-        const DkShader* shaders[2] = {&present_vsh, &present_fsh};
-        dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
-        dkCmdBufBindImageDescriptorSet(frame.cmdbuf, frame.image_descriptor_set,
-                                       NumImageDescriptors);
-        dkCmdBufBindSamplerDescriptorSet(frame.cmdbuf, frame.sampler_descriptor_set, NumSamplers);
-
-        static const DkVtxAttribState attribs[2] = {
-            {0, 0, offsetof(PresentVertex, position), DkVtxAttribSize_2x32, DkVtxAttribType_Float,
-             0},
-            {0, 0, offsetof(PresentVertex, tex_coord), DkVtxAttribSize_2x32, DkVtxAttribType_Float,
-             0},
-        };
-        static const DkVtxBufferState buffer_state = {sizeof(PresentVertex), 0};
-        dkCmdBufBindVtxAttribState(frame.cmdbuf, attribs, 2);
-        dkCmdBufBindVtxBufferState(frame.cmdbuf, &buffer_state, 1);
-
-        const auto& layout = render_window.GetFramebufferLayout();
-        if (frame.screens[0].valid && layout.top_screen_enabled) {
-            DrawScreenQuad(frame, 0, frame.screens[0], layout.top_screen);
-        }
-        if (frame.screens[1].valid && layout.bottom_screen_enabled) {
-            DrawScreenQuad(frame, 1, frame.screens[1], layout.bottom_screen);
-        }
-        if (overlay_font_ok) {
-            DrawOverlays(frame);
-        }
+void RendererDeko3D::DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout,
+                                 u32 width, u32 height) {
+    if (frame.screens[0].valid && layout.top_screen_enabled) {
+        DrawScreenQuad(frame, 0, frame.screens[0], layout.top_screen, width, height);
     }
+    if (frame.screens[1].valid && layout.bottom_screen_enabled) {
+        DrawScreenQuad(frame, 1, frame.screens[1], layout.bottom_screen, width, height);
+    }
+}
 
-    if (runtime) {
-        runtime->GetScheduler().Flush();
+void RendererDeko3D::SubmitFrameCommands(FrameContext& frame) {
+    if (!submitted_this_frame) {
+        if (runtime) {
+            runtime->GetScheduler().Flush();
+        }
+        submitted_this_frame = true;
     }
     dkQueueSubmitCommands(queue, dkCmdBufFinishList(frame.cmdbuf));
-    // Signal so the next reuse of this context waits precisely on this frame's GPU work.
-    dkQueueSignalFence(queue, &frame.fence, false);
-    frame.fence_pending = true;
+}
+
+void RendererDeko3D::FinishPresent(FrameContext& frame, int slot) {
+    SubmitFrameCommands(frame);
     const u32 wanted_interval = Settings::values.use_vsync.GetValue() ? 1 : 0;
     if (wanted_interval != swap_interval) {
         swap_interval = wanted_interval;
@@ -739,6 +763,177 @@ void RendererDeko3D::Present(FrameContext& frame) {
     }
     dkQueuePresentImage(queue, swapchain, slot);
 }
+
+void RendererDeko3D::Present(FrameContext& frame) {
+#ifdef ENABLE_LSFG
+    if (PresentGenerated(frame)) {
+        return;
+    }
+#endif
+
+    const int slot = dkQueueAcquireImage(queue, swapchain);
+    BeginTarget(frame, framebuffers[slot], fb_width, fb_height);
+    dkCmdBufClearColorFloat(frame.cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+
+    if (shaders_ok) {
+        // Make sure the uploads and descriptor writes are visible to the sampler before drawing.
+        PushPresentDescriptors(frame);
+        dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Full,
+                        DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+        BindPresentState(frame);
+        DrawScreens(frame, render_window.GetFramebufferLayout(), fb_width, fb_height);
+        if (overlay_font_ok) {
+            DrawOverlays(frame);
+        }
+    }
+
+    FinishPresent(frame, slot);
+}
+
+#ifdef ENABLE_LSFG
+bool RendererDeko3D::PresentGenerated(FrameContext& frame) {
+    using VideoCore::FrameGenerationState;
+
+    VideoCore::FrameGenerationDecision decision = VideoCore::UpdateFrameGenerationGate();
+    if (decision.state == FrameGenerationState::Off) {
+        if (frame_generator) {
+            frame_generator->ResetHistory();
+            frame_generator->ClearFailures();
+        }
+        VideoCore::PublishFrameGenerationDecision(decision);
+        return false;
+    }
+    if (!shaders_ok) {
+        VideoCore::PublishFrameGenerationDecision({FrameGenerationState::Unavailable, 0});
+        return false;
+    }
+
+    if (!frame_generator) {
+        frame_generator = std::make_unique<FrameGenerator>(device, queue, NumFramesInFlight);
+    }
+    switch (frame_generator->Load(Settings::values.frame_generation_performance_mode.GetValue())) {
+    case FrameGenerator::Status::Failed:
+        decision = {FrameGenerationState::Unavailable, 0};
+        break;
+    case FrameGenerator::Status::Loading:
+        decision = {FrameGenerationState::Preparing, 0};
+        break;
+    case FrameGenerator::Status::Ready:
+        break;
+    }
+
+    // The fg input comes straight from the buffer so that time isn't wasted upscaling borders or logging
+    const auto compose = VideoCore::ScaleLayoutToNative(render_window.GetFramebufferLayout(), 1);
+    const u32 generated_frames = decision.multiplier - 1;
+    if (decision.state == FrameGenerationState::Active) {
+        EnsureComposeTarget(compose.width, compose.height);
+        if (!frame_generator->Configure(compose.width, compose.height, generated_frames,
+                                        Settings::values.frame_generation_flow_scale.GetValue())) {
+            decision = {FrameGenerationState::Unavailable, 0};
+        }
+    }
+    VideoCore::PublishFrameGenerationDecision(decision);
+    if (decision.state != FrameGenerationState::Active) {
+        frame_generator->ResetHistory();
+        return false;
+    }
+
+    const auto push_image = [&frame](u32 slot, const DkImage& image) {
+        DkImageView view;
+        dkImageViewDefaults(&view, &image);
+        DkImageDescriptor descriptor;
+        dkImageDescriptorInitialize(&descriptor, &view, false, false);
+        dkCmdBufPushData(frame.cmdbuf, frame.image_descriptor_set + slot * sizeof(descriptor),
+                         &descriptor, sizeof(descriptor));
+    };
+    PushPresentDescriptors(frame);
+    push_image(FgRealImageSlot, compose_image);
+    for (u32 i = 0; i < generated_frames; ++i) {
+        push_image(FgGeneratedImageSlot + i, frame_generator->Generated(i));
+    }
+    dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Full,
+                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+
+    BeginTarget(frame, compose_image, compose.width, compose.height);
+    dkCmdBufClearColorFloat(frame.cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+    BindPresentState(frame);
+    DrawScreens(frame, compose, compose.width, compose.height);
+
+    dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Fragments, 0);
+    DkImageView compose_view;
+    DkImageView source_view;
+    dkImageViewDefaults(&compose_view, &compose_image);
+    dkImageViewDefaults(&source_view, &frame_generator->NextSource());
+    const DkImageRect rect = {0, 0, 0, compose.width, compose.height, 1};
+    dkCmdBufCopyImage(frame.cmdbuf, &compose_view, &rect, &source_view, &rect, 0);
+    SubmitFrameCommands(frame);
+
+    DkCmdList chain = 0;
+    const u32 presentable = frame_generator->Record(frame_index, chain);
+    if (chain != 0) {
+        dkQueueSubmitCommands(queue, chain);
+    }
+
+    dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Full,
+                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
+
+    static constexpr std::array<float, 16> FullTarget = {
+        -1.0f, -1.0f, 0.0f, 0.0f, 1.0f, -1.0f, 1.0f, 0.0f,
+        -1.0f, 1.0f,  0.0f, 1.0f, 1.0f, 1.0f,  1.0f, 1.0f,
+    };
+    const auto present_image = [&](u32 image_slot) {
+        const int slot = dkQueueAcquireImage(queue, swapchain);
+        BeginTarget(frame, framebuffers[slot], fb_width, fb_height);
+        BindPresentState(frame);
+        DrawQuad(frame, image_slot, FullTarget);
+        if (overlay_font_ok) {
+            DrawOverlays(frame);
+        }
+        FinishPresent(frame, slot);
+    };
+    for (u32 i = 0; i < presentable; ++i) {
+        present_image(FgGeneratedImageSlot + i);
+    }
+    present_image(FgRealImageSlot);
+    return true;
+}
+
+void RendererDeko3D::EnsureComposeTarget(u32 width, u32 height) {
+    if (compose_memblock != nullptr && width == compose_width && height == compose_height) {
+        return;
+    }
+    dkQueueWaitIdle(queue);
+    DestroyComposeTarget();
+
+    DkImageLayoutMaker layout_maker;
+    dkImageLayoutMakerDefaults(&layout_maker, device);
+    layout_maker.flags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine;
+    layout_maker.format = DkImageFormat_RGBA8_Unorm;
+    layout_maker.dimensions[0] = width;
+    layout_maker.dimensions[1] = height;
+    DkImageLayout layout;
+    dkImageLayoutInitialize(&layout, &layout_maker);
+
+    DkMemBlockMaker memblock_maker;
+    dkMemBlockMakerDefaults(
+        &memblock_maker, device,
+        AlignUp(static_cast<u32>(dkImageLayoutGetSize(&layout)), DK_MEMBLOCK_ALIGNMENT));
+    memblock_maker.flags = DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    compose_memblock = dkMemBlockCreate(&memblock_maker);
+    dkImageInitialize(&compose_image, &layout, compose_memblock, 0);
+    compose_width = width;
+    compose_height = height;
+}
+
+void RendererDeko3D::DestroyComposeTarget() {
+    if (compose_memblock != nullptr) {
+        dkMemBlockDestroy(compose_memblock);
+        compose_memblock = nullptr;
+    }
+    compose_width = 0;
+    compose_height = 0;
+}
+#endif
 
 void RendererDeko3D::SwapBuffers() {
     if (!initialized) {
@@ -751,6 +946,14 @@ void RendererDeko3D::SwapBuffers() {
     if (rasterizer) {
         rasterizer->TickFrame();
     }
+
+#ifdef ENABLE_LSFG
+    const bool frame_generation = Settings::values.use_frame_generation.GetValue();
+    if (frame_generation && !Core::PerfStats::game_frames_updated) {
+        EndFrame();
+        return;
+    }
+#endif
 
     frame_index = (frame_index + 1) % NumFramesInFlight;
     FrameContext& frame = frames[frame_index];
@@ -765,9 +968,17 @@ void RendererDeko3D::SwapBuffers() {
     frame.staging_offset = 0;
     frame.vertex_offset = 0;
     frame.overlay_offset = 0;
+    submitted_this_frame = false;
 
     PrepareScreens(frame);
     Present(frame);
+    dkQueueSignalFence(queue, &frame.fence, false);
+    frame.fence_pending = true;
+#ifdef ENABLE_LSFG
+    if (frame_generation) {
+        Core::PerfStats::game_frames_updated = false;
+    }
+#endif
     EndFrame();
 }
 
@@ -778,6 +989,10 @@ void RendererDeko3D::ExitDeko3D() {
     if (queue != nullptr) {
         dkQueueWaitIdle(queue);
     }
+#ifdef ENABLE_LSFG
+    frame_generator.reset();
+    DestroyComposeTarget();
+#endif
     rasterizer.reset();
     runtime.reset();
     for (auto& frame : frames) {

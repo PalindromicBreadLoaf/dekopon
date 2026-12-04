@@ -13,6 +13,7 @@
 
 #include "common/file_util.h"
 #include "common/logging/log.h"
+#include "video_core/frame_generation.h"
 
 #include "lsfg-vk-backend/lsfgvk.hpp"
 #include "lsfg-vk-common/vulkan/command_buffer.hpp"
@@ -201,16 +202,8 @@ private:
     size_t slot_cursor{};
 };
 
-std::string GetLsfgShaderDllPath() {
-    return FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "lsfg/Lossless.dll";
-}
-
-bool IsLsfgShaderDllPresent() {
-    return FileUtil::Exists(GetLsfgShaderDllPath());
-}
-
 LsfgBridgePtr CreateLsfgBridge(const LsfgBridgeInfo& info) {
-    const std::string dll_path = GetLsfgShaderDllPath();
+    const std::string dll_path = VideoCore::GetLsfgShaderDllPath();
     if (!FileUtil::Exists(dll_path)) {
         LOG_WARNING(Render_Vulkan, "Frame generation is on but {} is missing", dll_path);
         return {};

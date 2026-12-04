@@ -2,9 +2,13 @@
 // Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 
+#include "common/file_util.h"
 #include "common/settings.h"
+#include "core/3ds.h"
 #include "video_core/frame_generation.h"
 
 namespace VideoCore {
@@ -54,6 +58,8 @@ const char* FrameGenerationStateName(FrameGenerationState state) {
         return "Active";
     case FrameGenerationState::Unavailable:
         return "Unavailable";
+    case FrameGenerationState::Preparing:
+        return "Preparing";
     case FrameGenerationState::Off:
         break;
     }
@@ -111,6 +117,74 @@ void PublishFrameGenerationDecision(const FrameGenerationDecision& decision) {
 FrameGenerationDecision GetFrameGenerationDecision() {
     return {published_state.load(std::memory_order_relaxed),
             published_multiplier.load(std::memory_order_relaxed)};
+}
+
+std::string GetLsfgShaderDllPath() {
+    return FileUtil::GetUserPath(FileUtil::UserPath::UserDir) + "lsfg/Lossless.dll";
+}
+
+bool IsLsfgShaderDllPresent() {
+    return FileUtil::Exists(GetLsfgShaderDllPath());
+}
+
+Layout::FramebufferLayout ScaleLayoutToNative(const Layout::FramebufferLayout& layout,
+                                              u32 resolution_scale) {
+    const u32 native_top = layout.is_rotated ? Core::kScreenTopWidth : Core::kScreenTopHeight;
+    const u32 native_bottom =
+        layout.is_rotated ? Core::kScreenBottomWidth : Core::kScreenBottomHeight;
+
+    const auto needed = [resolution_scale](const Common::Rectangle<u32>& rect, u32 native) {
+        const u32 width = rect.GetWidth();
+        return width == 0
+                   ? 0.0f
+                   : static_cast<float>(native * resolution_scale) / static_cast<float>(width);
+    };
+
+    float scale = 0.0f;
+    if (layout.top_screen_enabled) {
+        scale = std::max(scale, needed(layout.top_screen, native_top));
+    }
+    if (layout.bottom_screen_enabled) {
+        scale = std::max(scale, needed(layout.bottom_screen, native_bottom));
+    }
+    if (layout.additional_screen_enabled) {
+        scale = std::max(scale,
+                         needed(layout.additional_screen,
+                                layout.additional_screen_is_bottom ? native_bottom : native_top));
+    }
+
+    if (!(scale > 0.0f) || scale >= 1.0f) {
+        return layout;
+    }
+
+    const u32 width = std::max(1u, static_cast<u32>(std::lround(layout.width * scale)));
+    const u32 height = std::max(1u, static_cast<u32>(std::lround(layout.height * scale)));
+
+    const auto coord = [&](u32 value, u32 from, u32 to) {
+        return value >= from ? to : static_cast<u32>(std::lround(value * scale));
+    };
+    const auto scale_rect = [&](const Common::Rectangle<u32>& rect) {
+        return Common::Rectangle<u32>{
+            coord(rect.left, layout.width, width),
+            coord(rect.top, layout.height, height),
+            coord(rect.right, layout.width, width),
+            coord(rect.bottom, layout.height, height),
+        };
+    };
+
+    Layout::FramebufferLayout reduced = layout;
+    reduced.width = width;
+    reduced.height = height;
+    reduced.top_screen = scale_rect(layout.top_screen);
+    reduced.bottom_screen = scale_rect(layout.bottom_screen);
+    reduced.additional_screen = scale_rect(layout.additional_screen);
+    reduced.cardboard.top_screen_right_eye =
+        static_cast<u32>(std::lround(layout.cardboard.top_screen_right_eye * scale));
+    reduced.cardboard.bottom_screen_right_eye =
+        static_cast<u32>(std::lround(layout.cardboard.bottom_screen_right_eye * scale));
+    reduced.cardboard.user_x_shift =
+        static_cast<s32>(std::lround(layout.cardboard.user_x_shift * scale));
+    return reduced;
 }
 
 } // namespace VideoCore

@@ -6,7 +6,6 @@
 
 #include <memory>
 #include <span>
-#include <string>
 #include <vulkan/vulkan_core.h>
 #include "common/common_types.h"
 
@@ -38,10 +37,6 @@ public:
 };
 
 using LsfgBridgePtr = std::unique_ptr<LsfgBridge>;
-
-std::string GetLsfgShaderDllPath();
-
-bool IsLsfgShaderDllPresent();
 
 LsfgBridgePtr CreateLsfgBridge(const LsfgBridgeInfo& info);
 

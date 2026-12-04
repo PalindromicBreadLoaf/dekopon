@@ -12,6 +12,9 @@
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_rasterizer.h"
 #include "video_core/renderer_deko3d/dk_texture_runtime.h"
+#ifdef ENABLE_LSFG
+#include "video_core/renderer_deko3d/dk_lsfg.h"
+#endif
 
 namespace Core {
 class System;
@@ -125,12 +128,32 @@ private:
 
     /// Acquires a swapchain image, draws the screens, submits, and presents.
     void Present(FrameContext& frame);
+    /// Pushes the screen and font descriptors and makes them visible to the sampler.
+    void PushPresentDescriptors(FrameContext& frame);
+
+    void BindPresentState(FrameContext& frame);
+    /// Binds an image as the render target and covers it with the viewport and scissor.
+    void BeginTarget(FrameContext& frame, const DkImage& image, u32 width, u32 height);
+    void DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout, u32 width,
+                     u32 height);
     /// Records a single textured quad for one screen at its window rectangle.
     void DrawScreenQuad(FrameContext& frame, u32 image_slot, const ScreenTexture& screen,
-                        const Common::Rectangle<u32>& rect);
+                        const Common::Rectangle<u32>& rect, u32 width, u32 height);
+    void DrawQuad(FrameContext& frame, u32 image_slot, const std::array<float, 16>& vertices);
+    void SubmitFrameCommands(FrameContext& frame);
+    void FinishPresent(FrameContext& frame, int slot);
     /// Records the FPS counter, shader notice, toast, and quick menu over the screens.
     void DrawOverlays(FrameContext& frame);
     void DrawOverlay(FrameContext& frame, const VideoCore::OverlayGeometry& geometry);
+
+#ifdef ENABLE_LSFG
+    /// Runs the frame through the interpolation chain and presents the generated frames before
+    /// it.
+    bool PresentGenerated(FrameContext& frame);
+    /// (Re)creates the image the screens are composed into for the chain.
+    void EnsureComposeTarget(u32 width, u32 height);
+    void DestroyComposeTarget();
+#endif
 
 private:
     Pica::PicaCore& pica;
@@ -167,6 +190,15 @@ private:
 
     std::array<FrameContext, NumFramesInFlight> frames{};
     u32 frame_index = 0;
+    bool submitted_this_frame = false;
+
+#ifdef ENABLE_LSFG
+    std::unique_ptr<FrameGenerator> frame_generator;
+    DkMemBlock compose_memblock = nullptr;
+    DkImage compose_image{};
+    u32 compose_width = 0;
+    u32 compose_height = 0;
+#endif
 };
 
 } // namespace Deko3D

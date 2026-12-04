@@ -304,68 +304,6 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
     });
 }
 
-namespace {
-Layout::FramebufferLayout ScaleLayoutToNative(const Layout::FramebufferLayout& layout,
-                                              u32 resolution_scale) {
-    const u32 native_top = layout.is_rotated ? Core::kScreenTopWidth : Core::kScreenTopHeight;
-    const u32 native_bottom =
-        layout.is_rotated ? Core::kScreenBottomWidth : Core::kScreenBottomHeight;
-
-    const auto needed = [resolution_scale](const Common::Rectangle<u32>& rect, u32 native) {
-        const u32 width = rect.GetWidth();
-        return width == 0
-                   ? 0.0f
-                   : static_cast<float>(native * resolution_scale) / static_cast<float>(width);
-    };
-
-    float scale = 0.0f;
-    if (layout.top_screen_enabled) {
-        scale = std::max(scale, needed(layout.top_screen, native_top));
-    }
-    if (layout.bottom_screen_enabled) {
-        scale = std::max(scale, needed(layout.bottom_screen, native_bottom));
-    }
-    if (layout.additional_screen_enabled) {
-        scale = std::max(scale,
-                         needed(layout.additional_screen,
-                                layout.additional_screen_is_bottom ? native_bottom : native_top));
-    }
-
-    if (!(scale > 0.0f) || scale >= 1.0f) {
-        return layout;
-    }
-
-    const u32 width = std::max(1u, static_cast<u32>(std::lround(layout.width * scale)));
-    const u32 height = std::max(1u, static_cast<u32>(std::lround(layout.height * scale)));
-
-    const auto coord = [&](u32 value, u32 from, u32 to) {
-        return value >= from ? to : static_cast<u32>(std::lround(value * scale));
-    };
-    const auto scale_rect = [&](const Common::Rectangle<u32>& rect) {
-        return Common::Rectangle<u32>{
-            coord(rect.left, layout.width, width),
-            coord(rect.top, layout.height, height),
-            coord(rect.right, layout.width, width),
-            coord(rect.bottom, layout.height, height),
-        };
-    };
-
-    Layout::FramebufferLayout reduced = layout;
-    reduced.width = width;
-    reduced.height = height;
-    reduced.top_screen = scale_rect(layout.top_screen);
-    reduced.bottom_screen = scale_rect(layout.bottom_screen);
-    reduced.additional_screen = scale_rect(layout.additional_screen);
-    reduced.cardboard.top_screen_right_eye =
-        static_cast<u32>(std::lround(layout.cardboard.top_screen_right_eye * scale));
-    reduced.cardboard.bottom_screen_right_eye =
-        static_cast<u32>(std::lround(layout.cardboard.bottom_screen_right_eye * scale));
-    reduced.cardboard.user_x_shift =
-        static_cast<s32>(std::lround(layout.cardboard.user_x_shift * scale));
-    return reduced;
-}
-} // Anonymous namespace
-
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
     const bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue()
@@ -383,7 +321,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
             frame->frame_gen = window.ClassifyFrameGeneration();
             if (frame->frame_gen.state == VideoCore::FrameGenerationState::Active &&
                 window.CanScalePresent()) {
-                compose_layout = ScaleLayoutToNative(layout, GetResolutionScaleFactor());
+                compose_layout = VideoCore::ScaleLayoutToNative(layout, GetResolutionScaleFactor());
                 frame->overlays_deferred =
                     compose_layout.width != layout.width || compose_layout.height != layout.height;
             }

@@ -271,6 +271,15 @@ if (ENABLE_DEKO3D)
     # Runtime GLSL->DKSH shader compiler.
     include(Uam)
     target_link_libraries(video_core PRIVATE uam)
+
+    if (ENABLE_LSFG)
+        target_sources(video_core PRIVATE
+            renderer_deko3d/dk_lsfg.cpp
+            renderer_deko3d/dk_lsfg.h
+        )
+        include(LsfgNx)
+        target_link_libraries(video_core PRIVATE lsfg_nx)
+    endif()
 endif()
 
 if(ENABLE_SDL2)

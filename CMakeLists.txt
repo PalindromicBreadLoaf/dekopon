@@ -264,7 +264,7 @@ if (DEKOPON)
 endif()
 
 # Frame generation borrows Lossless Scaling's interpolation chain.
-CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND ENABLE_VULKAN" OFF)
+CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND (ENABLE_VULKAN OR ENABLE_DEKO3D)" OFF)
 
 # Pass the following values to C++ land
 if (ENABLE_QT)

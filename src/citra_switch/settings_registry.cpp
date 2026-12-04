@@ -23,7 +23,6 @@
 #include "core/core_timing.h"
 #ifdef ENABLE_LSFG
 #include "video_core/frame_generation.h"
-#include "video_core/renderer_vulkan/vk_lsfg.h"
 #endif
 
 namespace SwitchFrontend {
@@ -705,7 +704,7 @@ SettingEntry FrameGenerationEntry() {
 }
 
 SettingEntry LosslessDllEntry() {
-    const bool present = Vulkan::IsLsfgShaderDllPresent();
+    const bool present = VideoCore::IsLsfgShaderDllPresent();
     SettingEntry entry =
         Base({"Lossless.dll", "Frame generation needs this file under lsfg/ to run."});
     entry.id = "Lossless.dll";
