@@ -259,6 +259,8 @@ if (ENABLE_DEKO3D)
         renderer_deko3d/renderer_deko3d.cpp
         renderer_deko3d/renderer_deko3d.h
         renderer_deko3d/uam_bridge.h
+        renderer_deko3d/uam_heap.cpp
+        renderer_deko3d/uam_heap.h
     )
     set_source_files_properties(renderer_deko3d/dk_display_switch.cpp PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON)

@@ -301,11 +301,17 @@ set(_uam_isolated "${CMAKE_BINARY_DIR}/uam-generated/uam_isolated.o")
 
 add_custom_command(
     OUTPUT "${_uam_isolated}"
-    COMMAND "${CMAKE_LINKER}" -r --force-group-allocation
+    COMMAND "${CMAKE_LINKER}" -r --force-group-allocation --wrap=nv50_ir_generate_code
             --whole-archive "$<TARGET_FILE:uam_objects>" --no-whole-archive
             -o "${_uam_isolated}.tmp"
-    COMMAND "${CMAKE_OBJCOPY}" --keep-global-symbol=UamCompileGlsl "${_uam_isolated}.tmp"
-            "${_uam_isolated}"
+    COMMAND "${CMAKE_OBJCOPY}" --keep-global-symbol=UamCompileGlsl
+            --redefine-sym malloc=UamMalloc --redefine-sym calloc=UamCalloc
+            --redefine-sym realloc=UamRealloc --redefine-sym free=UamFree
+            --redefine-sym aligned_alloc=UamAlignedAlloc
+            --redefine-sym _Znwm=UamOperatorNew --redefine-sym _Znam=UamOperatorNewArray
+            --redefine-sym _ZdlPv=UamOperatorDelete --redefine-sym _ZdaPv=UamOperatorDeleteArray
+            --redefine-sym _ZdlPvm=UamOperatorDeleteSized --redefine-sym _ZdaPvm=UamOperatorDeleteArraySized
+            "${_uam_isolated}.tmp" "${_uam_isolated}"
     COMMAND "${CMAKE_COMMAND}" -E rm -f "${_uam_isolated}.tmp"
     DEPENDS uam_objects
     COMMENT "Localising uam's mesa symbols")
