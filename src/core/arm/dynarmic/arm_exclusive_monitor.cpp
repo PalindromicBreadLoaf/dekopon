@@ -8,7 +8,11 @@ namespace Core {
 
 DynarmicExclusiveMonitor::DynarmicExclusiveMonitor(Memory::MemorySystem& memory_,
                                                    std::size_t core_count_)
-    : monitor{core_count_}, memory{memory_} {}
+    : monitor{core_count_}, memory{memory_} {
+#ifdef __SWITCH__
+    monitor.SetSingleThreaded(true);
+#endif
+}
 
 DynarmicExclusiveMonitor::~DynarmicExclusiveMonitor() = default;
 
