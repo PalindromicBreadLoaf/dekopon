@@ -14,6 +14,7 @@
 #include <INIReader.h>
 #include <oaknut/horizon_jit.h>
 #include "common/file_util.h"
+#include "common/horizon_boost.h"
 #include "common/logging/backend.h"
 #include "common/logging/filter.h"
 #include "common/logging/log.h"
@@ -77,6 +78,7 @@ std::string s_dismissed_update_tag;
 std::string s_last_seen_version;
 bool s_whats_new_card = true;
 bool s_cover_downloads = true;
+SwitchFrontend::ClockProfile s_clock_profile = SwitchFrontend::ClockProfile::Unchanged;
 
 // Pushes the picked image onto the three camera slots the CAM service reads.
 void ApplyCameraSettings() {
@@ -466,6 +468,32 @@ void SetMenuInputRotated(bool enabled) {
     s_menu_input_rotated = enabled;
 }
 
+ClockProfile GetClockProfile() {
+    return s_clock_profile;
+}
+
+void SetClockProfile(ClockProfile profile) {
+    s_clock_profile = profile;
+    ApplyClockProfile();
+}
+
+void ApplyClockProfile() {
+    switch (s_clock_profile) {
+    case ClockProfile::Stock: // CPU 1020, GPU 307, RAM 1331
+        Common::Horizon::ApplyPerformanceConfiguration(0x00020003);
+        break;
+    case ClockProfile::FasterMemory: // CPU 1020, GPU 307, RAM 1600
+        Common::Horizon::ApplyPerformanceConfiguration(0x00020001);
+        break;
+    case ClockProfile::FasterMemoryAndGpu: // CPU 1020, GPU 460, RAM 1600
+        Common::Horizon::ApplyPerformanceConfiguration(0x92220007);
+        break;
+    case ClockProfile::Unchanged:
+        Common::Horizon::RestorePerformanceConfiguration();
+        break;
+    }
+}
+
 UpdateChannel GetUpdateChannel() {
     return s_update_channel;
 }
@@ -717,6 +745,7 @@ void ResetSettings(SettingsPreset preset) {
 }
 
 void Shutdown() {
+    Common::Horizon::RestorePerformanceConfiguration();
     s_config.reset();
     Common::Log::Stop();
 }

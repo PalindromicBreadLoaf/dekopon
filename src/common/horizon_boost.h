@@ -4,7 +4,13 @@
 
 #pragma once
 
+#include <cstdint>
+
 namespace Common::Horizon {
+
+// Handheld-mode apm performance configuration.
+void ApplyPerformanceConfiguration(std::uint32_t configuration);
+void RestorePerformanceConfiguration();
 
 // Raises the CPU clock (and drops the GPU clock) for the duration of the scope.
 class CpuBoostScope {

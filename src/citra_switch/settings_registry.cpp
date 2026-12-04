@@ -75,6 +75,8 @@ constexpr std::array<const char*, 8> kOverlayPositionNames{
     "Top right",   "Middle right", "Bottom right", "Top left",
     "Middle left", "Bottom left",  "Top centre",   "Bottom centre"};
 
+constexpr std::array<const char*, NumClockProfiles> kClockProfileNames{
+    "Stock (RAM 1331 MHz)", "RAM 1600 MHz", "RAM 1600 MHz + GPU 460 MHz", "Don't change"};
 constexpr std::array<const char*, 2> kUpdateChannelNames{"Stable", "Prerelease"};
 
 constexpr std::array kGraphicsApis{
@@ -765,6 +767,14 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
     t << FrameLimitEntry();
     t.Ini("Core");
     t << CpuClockEntry();
+    t.Ini("Switch");
+    t << LocalChoice(
+        "handheld_clock_profile",
+        {"Handheld Clock Profile",
+         "Memory and GPU clocks while undocked."},
+        [] { return static_cast<int>(GetClockProfile()); },
+        [](int value) { SetClockProfile(static_cast<ClockProfile>(value)); },
+        static_cast<int>(ClockProfile::Unchanged), kClockProfileNames);
 
     t.Group("On-Screen");
     t.Ini("Renderer");

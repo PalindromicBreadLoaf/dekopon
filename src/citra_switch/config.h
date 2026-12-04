@@ -79,6 +79,19 @@ void SetMenuRotation(int degrees);
 bool IsMenuInputRotated();
 void SetMenuInputRotated(bool enabled);
 
+// Handheld apm clock profile.
+enum class ClockProfile {
+    Stock,
+    FasterMemory,
+    FasterMemoryAndGpu,
+    Unchanged,
+};
+inline constexpr int NumClockProfiles = 4;
+
+ClockProfile GetClockProfile();
+void SetClockProfile(ClockProfile profile);
+void ApplyClockProfile();
+
 // GitHub updater preferences.
 UpdateChannel GetUpdateChannel();
 void SetUpdateChannel(UpdateChannel channel);
