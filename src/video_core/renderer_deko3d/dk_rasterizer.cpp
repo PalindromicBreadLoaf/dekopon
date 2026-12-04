@@ -8,17 +8,17 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <utility>
 #include <vector>
-#include <string>
 #include <fmt/format.h>
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
 #include "common/settings.h"
+#include "common/vector_math.h"
 #include "core/core.h"
 #include "core/loader/loader.h"
-#include "common/vector_math.h"
 #include "video_core/pica/pica_core.h"
 #include "video_core/pica/regs_external.h"
 #include "video_core/renderer_deko3d/dk_common.h"
@@ -30,6 +30,7 @@
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/shader_uniforms.h"
+#include "video_core/texture/texture_decode.h"
 
 MICROPROFILE_DEFINE(Deko3D_PrepareTextureUnits, "Deko3D", "PrepareTextureUnits", MP_RGB(100, 160, 220));
 MICROPROFILE_DEFINE(Deko3D_GetFragmentShader, "Deko3D", "GetFragmentShader", MP_RGB(100, 160, 220));
@@ -366,9 +367,10 @@ void RasterizerDeko3D::SyncFixedState() {
     color_state.logicOp =
         blend_enable ? DkLogicOp_Copy : PicaToDk::LogicOp(output_merger.logic_op);
 
-    const u32 color_mask = regs.framebuffer.framebuffer.allow_color_write != 0
-                               ? (output_merger.depth_color_mask >> 8) & 0xF
-                               : 0;
+    const u32 color_mask =
+        regs.framebuffer.framebuffer.allow_color_write != 0 && !regs.framebuffer.IsShadowRendering()
+            ? (output_merger.depth_color_mask >> 8) & 0xF
+            : 0;
     dkColorWriteStateDefaults(&color_write_state);
     dkColorWriteStateSetMask(&color_write_state, 0, color_mask);
 
@@ -417,11 +419,18 @@ void RasterizerDeko3D::SyncFixedState() {
 
 void RasterizerDeko3D::PrepareTextureUnits() {
     MICROPROFILE_SCOPE(Deko3D_PrepareTextureUnits);
+    shadow_images.fill(nullptr);
     const auto pica_textures = regs.texturing.GetTextures();
     for (u32 unit = 0; unit < pica_textures.size(); ++unit) {
         const auto& texture = pica_textures[unit];
         if (!texture.enabled) {
             texture_units[unit].image = nullptr;
+            continue;
+        }
+        if (unit == 0 && (regs.texturing.texture0.type == TextureType::Shadow2D ||
+                          regs.texturing.texture0.type == TextureType::ShadowCube)) {
+            texture_units[unit].image = nullptr;
+            PrepareShadowTexture(texture);
             continue;
         }
 
@@ -453,6 +462,38 @@ const Surface& RasterizerDeko3D::GetTextureCube(
     return res_cache.GetTextureCube(config);
 }
 
+void RasterizerDeko3D::PrepareShadowTexture(const Pica::TexturingRegs::FullTextureConfig& texture) {
+    using CubeFace = Pica::TexturingRegs::CubeFace;
+    if (regs.texturing.texture0.type == TextureType::Shadow2D) {
+        Surface& surface = res_cache.GetTextureSurface(texture);
+        surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
+        for (u32 face = 0; face < 6; ++face) {
+            SetShadowImage(face, surface.Image());
+        }
+        return;
+    }
+    auto info = Pica::Texture::TextureInfo::FromPicaRegister(texture.config, texture.format);
+    for (u32 face = 0; face < 6; ++face) {
+        info.physical_address = regs.texturing.GetCubePhysicalAddress(static_cast<CubeFace>(face));
+        Surface& surface = res_cache.GetSurface(res_cache.GetTextureSurface(info));
+        surface.flags |= VideoCore::SurfaceFlagBits::ShadowSource;
+        SetShadowImage(face, surface.Image());
+    }
+}
+
+void RasterizerDeko3D::SetShadowImage(u32 index, const DkImage* image) {
+    shadow_images[index] = image;
+    if (image == nullptr) {
+        return;
+    }
+
+    DkImageView view;
+    dkImageViewDefaults(&view, image);
+    view.format = DkImageFormat_R32_Uint;
+    view.mipLevelCount = 1;
+    dkImageDescriptorInitialize(&shadow_descriptors[index], &view, true, false);
+}
+
 u32 RasterizerDeko3D::SamplerSlot(const DkSamplerDescriptor& sampler, bool& written) {
     SamplerKey key;
     std::memcpy(key.data(), &sampler, sizeof(key));
@@ -476,19 +517,30 @@ u32 RasterizerDeko3D::SamplerSlot(const DkSamplerDescriptor& sampler, bool& writ
 
 bool RasterizerDeko3D::UpdateTextureDescriptors() {
     MICROPROFILE_SCOPE(Deko3D_UpdateTextureDescriptors);
+    const auto wanted = [this](u32 index) -> const DkImageDescriptor* {
+        if (index < texture_units.size()) {
+            const TextureUnitRefs& refs = texture_units[index];
+            return refs.image != nullptr ? &refs.descriptor : nullptr;
+        }
+        index -= static_cast<u32>(texture_units.size());
+        return shadow_images[index] != nullptr ? &shadow_descriptors[index] : nullptr;
+    };
+
     bool written = false;
-    for (u32 unit = 0; unit < texture_units.size(); ++unit) {
+    for (u32 unit = 0; unit < unit_bindings.size(); ++unit) {
         UnitBinding& binding = unit_bindings[unit];
-        const TextureUnitRefs& refs = texture_units[unit];
-        if (refs.image == nullptr) {
+        const DkImageDescriptor* const wanted_descriptor = wanted(unit);
+        if (wanted_descriptor == nullptr) {
             binding.image_slot = NullImageSlot;
             binding.sampler_slot = GenericSampler;
             binding.valid = false;
             continue;
         }
 
-        binding.sampler_slot = SamplerSlot(refs.sampler, written);
-        const DkImageDescriptor& descriptor = refs.descriptor;
+        if (unit < texture_units.size()) {
+            binding.sampler_slot = SamplerSlot(texture_units[unit].sampler, written);
+        }
+        const DkImageDescriptor& descriptor = *wanted_descriptor;
         if (binding.valid &&
             std::memcmp(&binding.descriptor, &descriptor, sizeof(descriptor)) == 0) {
             continue;
@@ -510,11 +562,11 @@ bool RasterizerDeko3D::UpdateTextureDescriptors() {
         written = true;
     }
 
-    for (u32 unit = 0; unit < texture_units.size(); ++unit) {
+    for (u32 unit = 0; unit < unit_bindings.size(); ++unit) {
         UnitBinding& binding = unit_bindings[unit];
-        if (texture_units[unit].image != nullptr && !binding.valid) {
+        if (const DkImageDescriptor* descriptor = wanted(unit); descriptor && !binding.valid) {
             const u32 slot = FirstDynamicImageSlot + image_slot_ring.Allocate(1, 1);
-            binding.descriptor = texture_units[unit].descriptor;
+            binding.descriptor = *descriptor;
             image_descriptors[slot] = binding.descriptor;
             binding.image_slot = slot;
             binding.valid = true;
@@ -704,15 +756,6 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
     texture_buffer.ring.Trim(offset, static_cast<u32>(bytes_used));
 }
 
-bool RasterizerDeko3D::CanSpecialize(const Pica::Shader::FSConfig& config) {
-    // TODO: Shadow tex0 and shadow-buffer rendering
-    const auto texture0_type = config.texture.texture0_type.Value();
-    if (texture0_type == TextureType::Shadow2D || texture0_type == TextureType::ShadowCube) {
-        return false;
-    }
-    return !config.framebuffer.shadow_rendering.Value();
-}
-
 bool RasterizerDeko3D::UploadShaderCode(const std::vector<u8>& dksh, DkShader& out) {
     const u32 size = AlignUp(static_cast<u32>(dksh.size()), DK_SHADER_CODE_ALIGNMENT);
     if (shader_code_block == nullptr || shader_code_head + size > shader_code_capacity) {
@@ -789,9 +832,6 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
     MICROPROFILE_SCOPE(Deko3D_GetFragmentShader);
     Pica::Shader::FSConfig fs_config{regs};
     fs_config.Canonicalize(fs_profile);
-    if (!CanSpecialize(fs_config)) {
-        return nullptr;
-    }
 
     constexpr u64 FragDepthVariantSalt = 0x9e3779b97f4a7c15ULL;
     const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt);
@@ -1183,6 +1223,9 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     }
 
     PrepareTextureUnits();
+    if (shadow_rendering) {
+        SetShadowImage(ShadowBufferImage, framebuffer->Image(SurfaceType::Color));
+    }
     SyncAndUploadLUTs();
     SyncAndUploadLUTsLF();
 
@@ -1229,7 +1272,9 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     MICROPROFILE_SCOPE(Deko3D_Record);
 
     DkCmdBuf cb = scheduler.CmdBuf();
-    scheduler.MarkWork(use_uber ? GpuWork::UberDraw : GpuWork::Draw);
+    scheduler.MarkWork(use_uber           ? GpuWork::UberDraw
+                       : shadow_rendering ? GpuWork::ShadowDraw
+                                          : GpuWork::Draw);
     if (bound_generation != scheduler.StateGeneration()) {
         bound_generation = scheduler.StateGeneration();
         InvalidateBoundState();
@@ -1285,6 +1330,11 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
                 break;
             }
         }
+    }
+    if (shadow_rendering != last_draw_shadow) {
+        last_draw_shadow = shadow_rendering;
+        barrier = DkBarrier_Fragments;
+        invalidate |= DkInvalidateFlags_Image;
     }
     if (after_transfer) {
         barrier = DkBarrier_Full;
@@ -1379,6 +1429,14 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         tex0_cube ? handle0 : dkMakeTextureHandle(NullCubeImageSlot, GenericSampler),
     };
     dkCmdBufBindTextures(cb, DkStage_Fragment, 0, handles.data(), handles.size());
+    if (shadow_images[0] != nullptr || shadow_rendering) {
+        std::array<DkResHandle, NumShadowImages> image_handles;
+        for (u32 i = 0; i < NumShadowImages; ++i) {
+            image_handles[i] =
+                dkMakeImageHandle(unit_bindings[texture_units.size() + i].image_slot);
+        }
+        dkCmdBufBindImages(cb, DkStage_Fragment, 0, image_handles.data(), NumShadowImages);
+    }
 
     if (accelerate) {
         std::array<DkBufExtents, MaxVertexBindings> extents{};

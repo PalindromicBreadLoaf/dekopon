@@ -113,8 +113,6 @@ private:
     bool UploadShaderCode(const std::vector<u8>& dksh, DkShader& out);
     void LoadDiskCache(u64 program_id, const std::atomic_bool& stop_loading,
                        const VideoCore::DiskResourceLoadCallback& callback);
-    /// Whether the generated fragment shader only touches bindings the rasterizer already provides.
-    static bool CanSpecialize(const Pica::Shader::FSConfig& config);
 
     /// Streams the raw PICA vertex arrays and builds the deko3d attribute/buffer state.
     bool SetupVertexArray();
@@ -134,6 +132,8 @@ private:
     /// Resolves texture units against the cache.
     void PrepareTextureUnits();
     const Surface& GetTextureCube(const Pica::TexturingRegs::FullTextureConfig& texture);
+    void PrepareShadowTexture(const Pica::TexturingRegs::FullTextureConfig& texture);
+    void SetShadowImage(u32 index, const DkImage* image);
     /// Streams whichever of the vs_pica/vs_data/fs_data blocks changed.
     void UploadUniforms(bool accelerate);
     /// Assigns descriptor slots to the texture units, writing only the ones that changed.
@@ -190,6 +190,12 @@ private:
         DkSamplerDescriptor sampler{};
     };
     std::array<TextureUnitRefs, 3> texture_units{};
+    // Shadow texture faces px, nx, py, ny, pz, nz, and the shadow buffer.
+    static constexpr u32 NumShadowImages = 7;
+    static constexpr u32 ShadowBufferImage = 6;
+    std::array<const DkImage*, NumShadowImages> shadow_images{};
+    std::array<DkImageDescriptor, NumShadowImages> shadow_descriptors{};
+    bool last_draw_shadow = false;
     VertexArrayInfo vertex_info{};
     const DkShader* accel_vsh = nullptr;
     DkPrimitive accel_topology = DkPrimitive_Triangles;
@@ -252,7 +258,7 @@ private:
         u32 sampler_slot = GenericSampler;
         bool valid = false;
     };
-    std::array<UnitBinding, 3> unit_bindings{};
+    std::array<UnitBinding, 3 + NumShadowImages> unit_bindings{};
 
     DkGpuAddr vs_pica_addr = 0;
     DkGpuAddr vs_data_addr = 0;

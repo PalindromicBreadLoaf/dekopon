@@ -29,13 +29,15 @@ constexpr u32 StagingAlignment = 64;
 // Render target and 2D egine usage so every cached image can be cleared.
 constexpr u32 DefaultImageFlags = DkImageFlags_UsageRender | DkImageFlags_Usage2DEngine;
 
-constexpr FormatTuple DEFAULT_TUPLE = {DkImageFormat_RGBA8_Unorm, DefaultImageFlags};
+// RGBA8 allows load/store, so shadow buffers and shadow textures can be accessed as r32ui.
+constexpr FormatTuple DEFAULT_TUPLE = {DkImageFormat_RGBA8_Unorm,
+                                       DefaultImageFlags | DkImageFlags_UsageLoadStore};
 
 // Indexed by VideoCore::PixelFormat for the colour (0-4) and texture (5-13) ranges. The texture
 // formats are all decoded to RGBA8 by the rasterizer cache before upload. Maxwell names packed
 // formats MSB first so the 3DS's RGB565 is now BGR565.
 constexpr std::array<FormatTuple, 14> COLOR_TUPLES = {{
-    {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGBA8
+    DEFAULT_TUPLE,                                   // RGBA8
     {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGB8
     {DkImageFormat_RGBA8_Unorm, DefaultImageFlags},  // RGB5A1
     {DkImageFormat_BGR565_Unorm, DefaultImageFlags}, // RGB565

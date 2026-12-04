@@ -13,7 +13,19 @@ namespace Deko3D {
 
 // Owns the one command buffer every rasterizer draw and texture transfer records into.
 
-enum class GpuWork : u8 { Other, Draw, UberDraw, Clear, Blit, Copy, Upload, Download, Reinterpret, Count };
+enum class GpuWork : u8 {
+    Other,
+    Draw,
+    UberDraw,
+    ShadowDraw,
+    Clear,
+    Blit,
+    Copy,
+    Upload,
+    Download,
+    Reinterpret,
+    Count
+};
 
 class Scheduler {
 public:

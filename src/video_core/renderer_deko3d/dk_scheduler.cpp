@@ -30,6 +30,7 @@ std::array<Common::HorizonProfiling::Counter, static_cast<std::size_t>(GpuWork::
     Common::HorizonProfiling::Counter{"dk.gpu.other"},
     Common::HorizonProfiling::Counter{"dk.gpu.draw"},
     Common::HorizonProfiling::Counter{"dk.gpu.uber_draw"},
+    Common::HorizonProfiling::Counter{"dk.gpu.shadow_draw"},
     Common::HorizonProfiling::Counter{"dk.gpu.clear"},
     Common::HorizonProfiling::Counter{"dk.gpu.blit"},
     Common::HorizonProfiling::Counter{"dk.gpu.copy"},
