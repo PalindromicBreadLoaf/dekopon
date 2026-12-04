@@ -52,6 +52,7 @@ constexpr u32 TextureBufferSize = 2 * 1024 * 1024;
 constexpr u32 ShaderCodeBlockSize = 1 * 1024 * 1024;
 
 using TextureType = Pica::TexturingRegs::TextureConfig::TextureType;
+using ScissorMode = Pica::RasterizerRegs::ScissorMode;
 
 using VideoCore::SurfaceType;
 
@@ -833,6 +834,9 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
     Pica::Shader::FSConfig fs_config{regs};
     fs_config.Canonicalize(fs_profile);
 
+    if (fs_config.framebuffer.scissor_test_mode == ScissorMode::Include) {
+        fs_config.framebuffer.scissor_test_mode.Assign(ScissorMode::Disabled);
+    }
     constexpr u64 FragDepthVariantSalt = 0x9e3779b97f4a7c15ULL;
     const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt);
     if (const auto it = fragment_shaders.find(hash); it != fragment_shaders.end()) {
@@ -1343,6 +1347,7 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBarrier(cb, barrier, invalidate);
     }
 
+    const bool scissor_include = regs.rasterizer.scissor_test.mode == ScissorMode::Include;
     const auto set_placement = [&](const VideoCore::ViewportPlacement& placement) {
         const auto& viewport_info = placement.viewport;
         const DkViewport viewport = {static_cast<float>(viewport_info.x),
@@ -1351,10 +1356,25 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
                                      static_cast<float>(viewport_info.height),
                                      viewport_near,
                                      viewport_far};
-        const auto& rect = placement.draw_rect;
-        const DkScissor scissor_rect = {rect.left, rect.bottom, rect.GetWidth(), rect.GetHeight()};
+        s32 left = static_cast<s32>(placement.draw_rect.left);
+        s32 bottom = static_cast<s32>(placement.draw_rect.bottom);
+        s32 right = static_cast<s32>(placement.draw_rect.right);
+        s32 top = static_cast<s32>(placement.draw_rect.top);
+        if (scissor_include) {
+            left = std::max(left, scissor_x1);
+            bottom = std::max(bottom, scissor_y1);
+            right = std::min(right, scissor_x2);
+            top = std::min(top, scissor_y2);
+        }
+        if (right <= left || top <= bottom) {
+            return false;
+        }
+        const DkScissor scissor_rect = {static_cast<u32>(left), static_cast<u32>(bottom),
+                                        static_cast<u32>(right - left),
+                                        static_cast<u32>(top - bottom)};
         dkCmdBufSetViewports(cb, 0, &viewport, 1);
         dkCmdBufSetScissors(cb, 0, &scissor_rect, 1);
+        return true;
     };
 
     const bool rebind = !bound_state_valid;
@@ -1450,7 +1470,9 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
             dkCmdBufBindIdxBuffer(cb, accel_index_format, accel_index_addr);
         }
         for (const auto& placement : fb_helper.Placements()) {
-            set_placement(placement);
+            if (!set_placement(placement)) {
+                continue;
+            }
             if (is_indexed) {
                 dkCmdBufDrawIndexed(cb, accel_topology, regs.pipeline.num_vertices, 1, 0,
                                     -static_cast<s32>(vertex_info.vs_input_index_min), 0);
@@ -1475,8 +1497,9 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkCmdBufBindVtxBufferState(cb, &buffer_state, 1);
         dkCmdBufBindVtxBuffer(cb, 0, vertex_addr, vertex_bytes);
         for (const auto& placement : fb_helper.Placements()) {
-            set_placement(placement);
-            dkCmdBufDraw(cb, DkPrimitive_Triangles, vertex_count, 1, 0, 0);
+            if (set_placement(placement)) {
+                dkCmdBufDraw(cb, DkPrimitive_Triangles, vertex_count, 1, 0, 0);
+            }
         }
     }
     bound_state_valid = true;
