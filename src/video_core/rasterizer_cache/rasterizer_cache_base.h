@@ -347,6 +347,10 @@ private:
     bool ValidateByReinterpretation(Surface& surface, SurfaceParams params,
                                     const SurfaceInterval& interval);
 
+    /// Performs a texture copy whose source is a memory fill as a clear of the destination
+    bool TextureCopyFromFill(const SurfaceParams& src_params, PAddr output_addr, u32 output_width,
+                             u32 output_gap, u32 input_stride);
+
     /// Create a new surface
     SurfaceId CreateSurface(const SurfaceParams& params, const SurfaceFlagBits& initial_flags = {});
 

@@ -274,6 +274,11 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     const auto [src_surface_id, src_rect] = GetTexCopySurface(src_params);
     if (!src_surface_id) {
+        if (TextureCopyFromFill(src_params, config.GetPhysicalOutputAddress(), output_width,
+                                output_gap, input_width + input_gap)) {
+            op_scope.Succeed();
+            return true;
+        }
         return Settings::values.skip_texture_copy.GetValue();
     }
 
@@ -332,6 +337,57 @@ bool RasterizerCache<T>::AccelerateTextureCopy(const Pica::DisplayTransferConfig
 
     InvalidateRegion(dst_params.addr, dst_params.size, dst_surface_id);
     op_scope.Succeed();
+    return true;
+}
+
+template <class T>
+bool RasterizerCache<T>::TextureCopyFromFill(const SurfaceParams& src_params, PAddr output_addr,
+                                             u32 output_width, u32 output_gap, u32 input_stride) {
+    const SurfaceInterval src_interval = src_params.GetInterval();
+    const auto dirty = dirty_regions.find(src_interval);
+    if (dirty == dirty_regions.end() || !boost::icl::contains(dirty->first, src_interval) ||
+        !dirty->second) {
+        return false;
+    }
+    Surface& fill_surface = slot_surfaces[dirty->second];
+    if (fill_surface.type != SurfaceType::Fill || !fill_surface.IsRegionValid(src_interval)) {
+        return false;
+    }
+
+    SurfaceParams dst_params;
+    dst_params.addr = output_addr;
+    dst_params.width = output_width;
+    dst_params.stride = output_width + output_gap;
+    dst_params.height = src_params.width * src_params.height / output_width;
+    dst_params.size = (dst_params.height - 1) * dst_params.stride + dst_params.width;
+    dst_params.end = dst_params.addr + dst_params.size;
+
+    const auto [dst_surface_id, dst_rect] = GetTexCopySurface(dst_params);
+    if (!dst_surface_id) {
+        return false;
+    }
+    Surface& dst_surface = slot_surfaces[dst_surface_id];
+    if (dst_surface.type != SurfaceType::Color &&
+        !(dst_surface.type == SurfaceType::Texture &&
+          dst_surface.pixel_format <= PixelFormat::RGBA4)) {
+        return false;
+    }
+
+    const u32 bytes_per_pixel = dst_surface.BytesInPixels(1);
+    const u32 fill_size = fill_surface.fill_size;
+    if (fill_size == 0 || bytes_per_pixel % fill_size != 0 || output_width % bytes_per_pixel != 0 ||
+        (src_params.width != src_params.stride && input_stride % fill_size != 0)) {
+        return false;
+    }
+
+    const TextureClear clear = {
+        .texture_level = dst_surface.LevelOf(output_addr),
+        .texture_rect = dst_rect,
+        .value = fill_surface.MakeClearValue(src_params.addr, dst_surface.pixel_format),
+    };
+    runtime.ClearTexture(dst_surface, clear);
+    RecordDebugOp(SurfaceOp::Clear, dst_params.addr, dst_params.end, &dst_surface, &fill_surface);
+    InvalidateRegion(dst_params.addr, dst_params.size, dst_surface_id);
     return true;
 }
 
