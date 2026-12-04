@@ -16,6 +16,8 @@ bool PendingExists();
 
 void OnGameStarted();
 
+void OnGameStopped();
+
 bool Tick();
 
 } // namespace SwitchFrontend::Bench

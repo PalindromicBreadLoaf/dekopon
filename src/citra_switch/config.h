@@ -249,6 +249,8 @@ bool LoadFailed();
 // True if the most recent session failed because the Artic server disconnected or was unreachable.
 bool ArticDisconnected();
 
+bool NeedsNew3ds();
+
 // Signals the emulation thread to stop.
 void StopRom();
 

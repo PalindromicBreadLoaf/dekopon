@@ -45,6 +45,7 @@ std::atomic<bool> s_stop{true};
 // This lets the menu tell a crash/bad ROM apart from a clean exit.
 std::atomic<bool> s_load_ok{false};
 std::atomic<bool> s_artic_disconnected{false};
+std::atomic<bool> s_needs_new_3ds{false};
 // Freezes the guest between run loop slices.
 std::atomic<bool> s_paused{false};
 // Layout requests originate on the frontend thread and are consumed by the sole GPU producer.
@@ -278,6 +279,7 @@ void EmuThread(std::string path) {
         if (load_result != Core::System::ResultStatus::Success) {
             s_artic_disconnected =
                 load_result == Core::System::ResultStatus::ErrorArticDisconnected;
+            s_needs_new_3ds = load_result == Core::System::ResultStatus::ErrorN3DSApplication;
             LOG_CRITICAL(Frontend, "Failed to load ROM '{}' (error {})", path,
                          static_cast<int>(load_result));
             window->DoneCurrent();
@@ -358,19 +360,16 @@ bool BootRom(const std::string& rom_arg) {
 
     s_load_ok = false;
     s_artic_disconnected = false;
+    s_needs_new_3ds = false;
     s_paused = false;
     auto& system = Core::System::GetInstance();
     FileUtil::SetCurrentRomPath(path);
 
-    // Register the loader early so the core reuses it during Load.
     auto app_loader = Loader::GetLoader(path);
-    if (app_loader) {
-        system.RegisterAppLoaderEarly(app_loader);
-    }
-
     u64 settings_program_id = 0;
     if (app_loader) {
         app_loader->ReadProgramId(settings_program_id);
+        system.RegisterAppLoaderEarly(app_loader);
     }
     ApplyPerGameConfig(settings_program_id);
 
@@ -667,6 +666,10 @@ bool LoadFailed() {
 
 bool ArticDisconnected() {
     return s_artic_disconnected;
+}
+
+bool NeedsNew3ds() {
+    return s_needs_new_3ds;
 }
 
 void StopRom() {

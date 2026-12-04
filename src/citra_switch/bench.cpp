@@ -120,6 +120,21 @@ std::optional<Run> Parse(const std::string& path) {
     if (run.rom.empty()) {
         return std::nullopt;
     }
+    if (FileUtil::IsDirectory(run.rom)) {
+        std::string game;
+        FileUtil::ForeachDirectoryEntry(
+            nullptr, run.rom, [&game](u64*, const std::string& dir, const std::string& name) {
+                const auto dot = name.rfind('.');
+                const std::string ext = dot == std::string::npos ? "" : name.substr(dot);
+                if (game.empty() && (ext == ".cci" || ext == ".3ds" || ext == ".cxi")) {
+                    game = dir + "/" + name;
+                }
+                return true;
+            });
+        if (!game.empty()) {
+            run.rom = game;
+        }
+    }
     return run;
 }
 
@@ -136,6 +151,13 @@ void EnterWarmup() {
         override_setting(Settings::values.use_vsync, false);
     }
     Enter(Phase::Warmup);
+}
+
+void RestoreSettings() {
+    for (const auto& restore : s_restores) {
+        restore();
+    }
+    s_restores.clear();
 }
 
 void StartCapture() {
@@ -191,6 +213,12 @@ void OnGameStarted() {
     }
 }
 
+void OnGameStopped() {
+    RestoreSettings();
+    s_run.reset();
+    s_phase = Phase::Idle;
+}
+
 bool Tick() {
     PollSaveRequest();
     if (!s_run) {
@@ -234,10 +262,7 @@ bool Tick() {
         if (Elapsed() < 15.0f) {
             return false;
         }
-        for (const auto& restore : s_restores) {
-            restore();
-        }
-        s_restores.clear();
+        RestoreSettings();
         Enter(Phase::Done);
         {
             const bool exit_to_library = !s_run->stay;

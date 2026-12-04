@@ -359,8 +359,11 @@ void RunGame(PadState& pad, const std::string& rom) {
         if (SwitchFrontend::ArticDisconnected()) {
             SwitchFrontend::SetShellNotice(
                 "Artic connection failed. Please check the address and tool/server version");
+        } else if (SwitchFrontend::NeedsNew3ds()) {
+            SwitchFrontend::SetShellNotice(
+                "This game needs only runs on a new3DS. Turn on new3DS Mode in its game settings");
         } else if (SwitchFrontend::LoadFailed()) {
-            SwitchFrontend::SetShellNotice("Couldn't launch. Please check keys/ROM");
+            SwitchFrontend::SetShellNotice("Couldn't launch. Please check your ROM and verify it's decrypted");
         } else if (rom.starts_with("articinio://") || rom.starts_with("articinin://")) {
             const auto installed = SwitchFrontend::GetSystemFileSetupState();
             const bool complete =
@@ -456,6 +459,7 @@ int main(int argc, char* argv[]) {
         padInitializeDefault(&pad);
         StartSixAxis();
         RunGame(pad, rom);
+        SwitchFrontend::Bench::OnGameStopped();
         StopSixAxis();
     }
 
