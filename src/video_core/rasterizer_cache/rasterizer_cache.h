@@ -1244,6 +1244,11 @@ void RasterizerCache<T>::ValidateSurface(SurfaceId surface_id, PAddr addr, u32 s
             continue;
         }
 
+        if (ValidateByAliasing(surface, params)) {
+            notify_validated(params.GetInterval());
+            continue;
+        }
+
         FlushRegion(params.addr, params.size);
         const bool use_custom =
             (use_custom_textures && custom_tex_manager.HasMaterials()) ||
@@ -1612,6 +1617,175 @@ bool RasterizerCache<T>::ValidateByReinterpretation(Surface& surface, SurfacePar
     }
 
     return slot_surfaces[it->second].stride != surface.stride;
+}
+
+template <class T>
+bool RasterizerCache<T>::ValidateByAliasing(Surface& surface, const SurfaceParams& params) {
+    const SurfaceInterval needed = params.GetInterval();
+    if (!surface.is_tiled || surface.width != surface.stride ||
+        !boost::icl::contains(surface.LevelInterval(0), needed)) {
+        return false;
+    }
+
+    enum class Kind { Fill, Tiles, Shader };
+    struct Part {
+        SurfaceInterval interval;
+        SurfaceId owner;
+        Kind kind;
+    };
+    boost::container::small_vector<Part, 4> parts;
+    SurfaceRegions rest{needed};
+    const u32 tile_bytes = surface.BytesInPixels(64);
+    const bool is_color =
+        (surface.type == SurfaceType::Color || surface.type == SurfaceType::Texture) &&
+        surface.pixel_format <= PixelFormat::RGBA4;
+    const auto tile_aligned = [&](PAddr base, const SurfaceInterval& interval) {
+        return (interval.lower() - base) % tile_bytes == 0 &&
+               (interval.upper() - base) % tile_bytes == 0;
+    };
+
+    for (const auto& [region, id] : RangeFromInterval(dirty_regions, needed)) {
+        if (!id || &slot_surfaces[id] == &surface) {
+            continue;
+        }
+        const SurfaceInterval part = region & needed;
+        const Surface& owner = slot_surfaces[id];
+        if (!owner.IsRegionValid(part)) {
+            return false;
+        }
+        rest -= part;
+        if (owner.type == SurfaceType::Fill) {
+            const u32 bytes_per_pixel = surface.BytesInPixels(1);
+            if (!is_color || owner.fill_size == 0 || bytes_per_pixel % owner.fill_size != 0 ||
+                !tile_aligned(surface.addr, part)) {
+                return false;
+            }
+            parts.push_back({part, id, Kind::Fill});
+            continue;
+        }
+        if (!owner.is_tiled || owner.width != owner.stride ||
+            owner.sample_count != surface.sample_count ||
+            !boost::icl::contains(owner.LevelInterval(0), part)) {
+            return false;
+        }
+        if (owner.pixel_format == surface.pixel_format) {
+            if (!tile_aligned(surface.addr, part) || !tile_aligned(owner.addr, part)) {
+                return false;
+            }
+            parts.push_back({part, id, Kind::Tiles});
+            continue;
+        }
+        const bool owner_color =
+            (owner.type == SurfaceType::Color || owner.type == SurfaceType::Texture) &&
+            owner.pixel_format <= PixelFormat::RGBA4;
+        if constexpr (requires { runtime.CopyAliased(surface, surface, TextureCopy{}, 0u, 0u); }) {
+            if (is_color && owner_color) {
+                parts.push_back({part, id, Kind::Shader});
+                continue;
+            }
+        }
+        return false;
+    }
+    if (parts.empty()) {
+        return false;
+    }
+    for (const auto& part : rest) {
+        if (!surface.IsRegionValid(part)) {
+            return false;
+        }
+    }
+
+    for (const Part& part : parts) {
+        const Surface& owner = slot_surfaces[part.owner];
+        if (owner.type != SurfaceType::Fill && owner.res_scale > surface.res_scale) {
+            surface.ScaleUp(owner.res_scale, owner.sample_count);
+            RecordDebugOp(SurfaceOp::ScaleUp, surface.addr, surface.end, &surface, nullptr,
+                          {.scale = surface.res_scale});
+        }
+    }
+    for (const Part& part : parts) {
+        if (slot_surfaces[part.owner].type != SurfaceType::Fill &&
+            slot_surfaces[part.owner].res_scale != surface.res_scale) {
+            return false;
+        }
+    }
+
+    // Walks [lower, upper) in runs of 8x8 tiles contiguous in surface.
+    const u32 scale = surface.res_scale;
+    const auto tile_runs = [&](const SurfaceInterval& interval, const Surface* other, auto&& emit) {
+        const auto tile_pos = [this, tile_bytes](const Surface& s, PAddr addr) {
+            const u32 index = (addr - s.addr) / tile_bytes;
+            return std::pair{index % (s.stride / 8), index / (s.stride / 8)};
+        };
+        for (PAddr addr = interval.lower(); addr < interval.upper();) {
+            const auto [dx, dy] = tile_pos(surface, addr);
+            u32 run = std::min(surface.stride / 8 - dx, (interval.upper() - addr) / tile_bytes);
+            u32 sx = 0;
+            u32 sy = 0;
+            if (other) {
+                std::tie(sx, sy) = tile_pos(*other, addr);
+                run = std::min(run, other->stride / 8 - sx);
+            }
+            emit(dx, dy, sx, sy, run);
+            addr += run * tile_bytes;
+        }
+    };
+
+    for (const Part& part : parts) {
+        Surface& owner = slot_surfaces[part.owner];
+        switch (part.kind) {
+        case Kind::Fill: {
+            const ClearValue value =
+                owner.MakeClearValue(part.interval.lower(), surface.pixel_format);
+            tile_runs(part.interval, nullptr, [&](u32 dx, u32 dy, u32, u32, u32 run) {
+                const TextureClear clear = {
+                    .texture_level = 0,
+                    .texture_rect =
+                        Common::Rectangle<u32>{dx * 8, surface.height - 8 * dy, (dx + run) * 8,
+                                               surface.height - 8 * (dy + 1)} *
+                        scale,
+                    .value = value,
+                };
+                runtime.ClearTexture(surface, clear);
+            });
+            RecordDebugOp(SurfaceOp::Clear, part.interval.lower(), part.interval.upper(), &surface,
+                          &owner);
+            break;
+        }
+        case Kind::Tiles: {
+            boost::container::small_vector<TextureCopy, 64> copies;
+            tile_runs(part.interval, &owner, [&](u32 dx, u32 dy, u32 sx, u32 sy, u32 run) {
+                copies.push_back({
+                    .src_level = 0,
+                    .dst_level = 0,
+                    .src_offset = {sx * 8 * scale, (owner.height - 8 * (sy + 1)) * scale},
+                    .dst_offset = {dx * 8 * scale, (surface.height - 8 * (dy + 1)) * scale},
+                    .extent = {run * 8 * scale, 8 * scale},
+                });
+            });
+            runtime.CopyTextures(owner, surface, copies);
+            RecordDebugOp(SurfaceOp::Copy, part.interval.lower(), part.interval.upper(), &surface,
+                          &owner);
+            break;
+        }
+        case Kind::Shader:
+            if constexpr (requires {
+                              runtime.CopyAliased(surface, surface, TextureCopy{}, 0u, 0u);
+                          }) {
+                const auto rect = surface.GetScaledSubRect(params);
+                const TextureCopy copy = {
+                    .dst_offset = {rect.left, rect.bottom},
+                    .extent = {rect.GetWidth(), rect.GetHeight()},
+                };
+                runtime.CopyAliased(owner, surface, copy, part.interval.lower() - surface.addr,
+                                    part.interval.upper() - surface.addr);
+                RecordDebugOp(SurfaceOp::Reinterpret, part.interval.lower(), part.interval.upper(),
+                              &surface, &owner);
+            }
+            break;
+        }
+    }
+    return true;
 }
 
 template <class T>

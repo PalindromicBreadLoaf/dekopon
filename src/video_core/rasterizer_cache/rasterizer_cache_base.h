@@ -351,6 +351,9 @@ private:
     bool TextureCopyFromFill(const SurfaceParams& src_params, PAddr output_addr, u32 output_width,
                              u32 output_gap, u32 input_stride);
 
+    /// Copies on the GPU from the dirty owner of a region that aliases it at another stride/format
+    bool ValidateByAliasing(Surface& surface, const SurfaceParams& params);
+
     /// Create a new surface
     SurfaceId CreateSurface(const SurfaceParams& params, const SurfaceFlagBits& initial_flags = {});
 

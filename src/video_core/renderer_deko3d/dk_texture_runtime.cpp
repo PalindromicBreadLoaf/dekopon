@@ -188,6 +188,149 @@ void main() {
 }
 )";
 
+constexpr std::string_view Color16Source = R"(#version 460
+layout (location = 0) out vec4 frag_color;
+layout (binding = 0) uniform sampler2D source;
+layout (binding = 0, std140) uniform ReinterpretInfo {
+    ivec2 src_delta;
+    int src_format;
+    int dst_format;
+};
+const int RGB5A1 = 2;
+const int RGB565 = 3;
+uint Pack(vec4 color) {
+    const uvec4 c = uvec4(round(color * 255.0));
+    if (src_format == RGB5A1) {
+        return ((c.r >> 3) << 11) | ((c.g >> 3) << 6) | ((c.b >> 3) << 1) | (c.a >> 7);
+    }
+    if (src_format == RGB565) {
+        return ((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3);
+    }
+    return ((c.r >> 4) << 12) | ((c.g >> 4) << 8) | ((c.b >> 4) << 4) | (c.a >> 4);
+}
+vec4 Unpack(uint p) {
+    if (dst_format == RGB5A1) {
+        return vec4((uvec4(p) >> uvec4(11, 6, 1, 0)) & uvec4(31, 31, 31, 1)) / vec4(31, 31, 31, 1);
+    }
+    if (dst_format == RGB565) {
+        return vec4(vec3((uvec3(p) >> uvec3(11, 5, 0)) & uvec3(31, 63, 31)) / vec3(31, 63, 31), 1.0);
+    }
+    return vec4((uvec4(p) >> uvec4(12, 8, 4, 0)) & 15u) / 15.0;
+}
+void main() {
+    frag_color = Unpack(Pack(texelFetch(source, ivec2(gl_FragCoord.xy) + src_delta, 0)));
+}
+)";
+
+constexpr std::string_view AliasSource = R"(#version 460
+layout (location = 0) out vec4 frag_color;
+layout (binding = 0) uniform sampler2D source;
+layout (binding = 0, std140) uniform AliasInfo {
+    ivec2 src_delta;
+    int src_format;
+    int dst_format;
+    int dst_minus_src;
+    int src_stride;
+    int src_height;
+    int dst_stride;
+    int dst_height;
+    int scale;
+    int window_begin;
+    int window_end;
+};
+const int RGBA8 = 0;
+const int RGB8 = 1;
+const int RGB5A1 = 2;
+const int RGB565 = 3;
+int Bpp(int format) {
+    return format == RGBA8 ? 4 : (format == RGB8 ? 3 : 2);
+}
+int Morton(ivec2 p) {
+    return (p.x & 1) | ((p.y & 1) << 1) | ((p.x & 2) << 1) | ((p.y & 2) << 2) | ((p.x & 4) << 2) |
+           ((p.y & 4) << 3);
+}
+ivec2 Demorton(int m) {
+    return ivec2((m & 1) | ((m >> 1) & 2) | ((m >> 2) & 4),
+                 ((m >> 1) & 1) | ((m >> 2) & 2) | ((m >> 3) & 4));
+}
+uint Encode(vec4 color) {
+    const uvec4 c = uvec4(round(clamp(color, 0.0, 1.0) * 255.0));
+    if (src_format == RGBA8) {
+        return (c.r << 24) | (c.g << 16) | (c.b << 8) | c.a;
+    }
+    if (src_format == RGB8) {
+        return (c.r << 16) | (c.g << 8) | c.b;
+    }
+    if (src_format == RGB5A1) {
+        return ((c.r >> 3) << 11) | ((c.g >> 3) << 6) | ((c.b >> 3) << 1) | (c.a >> 7);
+    }
+    if (src_format == RGB565) {
+        return ((c.r >> 3) << 11) | ((c.g >> 2) << 5) | (c.b >> 3);
+    }
+    return ((c.r >> 4) << 12) | ((c.g >> 4) << 8) | ((c.b >> 4) << 4) | (c.a >> 4);
+}
+vec4 Decode(uint p) {
+    if (dst_format == RGBA8) {
+        return vec4((uvec4(p) >> uvec4(24, 16, 8, 0)) & 255u) / 255.0;
+    }
+    if (dst_format == RGB8) {
+        return vec4(vec3((uvec3(p) >> uvec3(16, 8, 0)) & 255u) / 255.0, 1.0);
+    }
+    if (dst_format == RGB5A1) {
+        return vec4((uvec4(p) >> uvec4(11, 6, 1, 0)) & uvec4(31, 31, 31, 1)) / vec4(31, 31, 31, 1);
+    }
+    if (dst_format == RGB565) {
+        return vec4(vec3((uvec3(p) >> uvec3(11, 5, 0)) & uvec3(31, 63, 31)) / vec3(31, 63, 31), 1.0);
+    }
+    return vec4((uvec4(p) >> uvec4(12, 8, 4, 0)) & 15u) / 15.0;
+}
+// Integer divide who?
+int Div(int a, int d) {
+    int q = int(float(a) / float(d));
+    q -= int(q * d > a);
+    q += int((q + 1) * d <= a);
+    return q;
+}
+void main() {
+    const ivec2 p = ivec2(gl_FragCoord.xy);
+    const ivec2 n = ivec2(Div(p.x, scale), Div(p.y, scale));
+    const ivec2 sub = p - n * scale;
+    const int mem_y = dst_height - 1 - n.y;
+    const int dst_bpp = Bpp(dst_format);
+    const int src_bpp = Bpp(src_format);
+    const int src_tiles_per_row = src_stride >> 3;
+    const int tile = (mem_y >> 3) * (dst_stride >> 3) + (n.x >> 3);
+    const int dst_offset = (tile * 64 + Morton(ivec2(n.x, mem_y) & 7)) * dst_bpp;
+    if (dst_offset < window_begin || dst_offset >= window_end) {
+        discard;
+    }
+    const int base = dst_offset + dst_minus_src;
+    uint value = 0u;
+    int fetched = -1;
+    uint source_value = 0u;
+    for (int i = 0; i < dst_bpp; ++i) {
+        const int pixel = Div(base + i, src_bpp);
+        if (pixel != fetched) {
+            const int src_tile = pixel >> 6;
+            const int tile_y = Div(src_tile, src_tiles_per_row);
+            const ivec2 pos = ivec2(src_tile - tile_y * src_tiles_per_row, tile_y) * 8 +
+                              Demorton(pixel & 63);
+            const ivec2 coord = ivec2(pos.x, src_height - 1 - pos.y) * scale + sub;
+            source_value = Encode(texelFetch(source, coord, 0));
+            fetched = pixel;
+        }
+        const int byte_index = base + i - pixel * src_bpp;
+        value |= ((source_value >> (8 * byte_index)) & 255u) << (8 * i);
+    }
+    frag_color = Decode(value);
+}
+)";
+
+bool IsColor16(PixelFormat format) {
+    return format == PixelFormat::RGB5A1 || format == PixelFormat::RGB565 ||
+           format == PixelFormat::RGBA4;
+}
+
 constexpr u32 ReinterpretDataSize = 64 * 1024;
 constexpr u32 ReinterpretRingBase = DK_UNIFORM_BUF_ALIGNMENT;
 constexpr u32 ReinterpretSlotSize = 2 * DK_UNIFORM_BUF_ALIGNMENT;
@@ -339,6 +482,9 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
     if (source.pixel_format == PixelFormat::D24S8 && dest.pixel_format == PixelFormat::RGBA8) {
         return ConvertD24S8ToRGBA8(source, dest, copy);
     }
+    if (IsColor16(source.pixel_format) && IsColor16(dest.pixel_format)) {
+        return ConvertColor16(source, dest, copy);
+    }
     LOG_WARNING(Render, "Deko3d: unimplemented reinterpretation {} -> {}",
                 VideoCore::PixelFormatAsString(source.pixel_format),
                 VideoCore::PixelFormatAsString(dest.pixel_format));
@@ -352,12 +498,20 @@ bool TextureRuntime::CreateReinterpretResources() {
                                                       ReinterpretVertexSource, "reinterpret_vsh");
     const auto d24s8 = ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment,
                                                      D24S8ToRGBA8Source, "d24s8_to_rgba8_fsh");
-    if (!vertex || !d24s8) {
+    const auto color16 = ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment,
+                                                       Color16Source, "color16_fsh");
+    const auto alias =
+        ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment, AliasSource, "alias_fsh");
+    if (!vertex || !d24s8 || !color16 || !alias) {
         return false;
     }
 
     const u32 d24s8_offset = AlignUp(static_cast<u32>(vertex->size()), DK_SHADER_CODE_ALIGNMENT);
-    const u32 code_size = d24s8_offset + static_cast<u32>(d24s8->size());
+    const u32 color16_offset =
+        AlignUp(d24s8_offset + static_cast<u32>(d24s8->size()), DK_SHADER_CODE_ALIGNMENT);
+    const u32 alias_offset =
+        AlignUp(color16_offset + static_cast<u32>(color16->size()), DK_SHADER_CODE_ALIGNMENT);
+    const u32 code_size = alias_offset + static_cast<u32>(alias->size());
     DkMemBlockMaker maker;
     dkMemBlockMakerDefaults(&maker, device,
                             AlignUp(code_size + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT));
@@ -369,11 +523,17 @@ bool TextureRuntime::CreateReinterpretResources() {
     auto* const code = static_cast<u8*>(dkMemBlockGetCpuAddr(reinterpret.code));
     std::memcpy(code, vertex->data(), vertex->size());
     std::memcpy(code + d24s8_offset, d24s8->data(), d24s8->size());
+    std::memcpy(code + color16_offset, color16->data(), color16->size());
+    std::memcpy(code + alias_offset, alias->data(), alias->size());
     DkShaderMaker shader_maker;
     dkShaderMakerDefaults(&shader_maker, reinterpret.code, 0);
     dkShaderInitialize(&reinterpret.vertex, &shader_maker);
     dkShaderMakerDefaults(&shader_maker, reinterpret.code, d24s8_offset);
     dkShaderInitialize(&reinterpret.d24s8_to_rgba8, &shader_maker);
+    dkShaderMakerDefaults(&shader_maker, reinterpret.code, color16_offset);
+    dkShaderInitialize(&reinterpret.color16, &shader_maker);
+    dkShaderMakerDefaults(&shader_maker, reinterpret.code, alias_offset);
+    dkShaderInitialize(&reinterpret.alias, &shader_maker);
 
     dkMemBlockMakerDefaults(&maker, device, ReinterpretDataSize);
     maker.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached;
@@ -398,6 +558,45 @@ bool TextureRuntime::CreateReinterpretResources() {
 
 bool TextureRuntime::ConvertD24S8ToRGBA8(Surface& source, Surface& dest,
                                          const VideoCore::TextureCopy& copy) {
+    const DkImageView depth_view = source.View(true, copy.src_level);
+    DkImageView stencil_view = depth_view;
+    stencil_view.dsSource = DkDsSource_Stencil;
+    const std::array views = {depth_view, stencil_view};
+    return DrawReinterpret(source, dest, copy, reinterpret.d24s8_to_rgba8, views, {});
+}
+
+bool TextureRuntime::ConvertColor16(Surface& source, Surface& dest,
+                                    const VideoCore::TextureCopy& copy) {
+    const std::array views = {source.View(true, copy.src_level)};
+    const std::array formats = {static_cast<s32>(source.pixel_format),
+                                static_cast<s32>(dest.pixel_format)};
+    return DrawReinterpret(source, dest, copy, reinterpret.color16, views, formats);
+}
+
+bool TextureRuntime::CopyAliased(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy,
+                                 u32 window_begin, u32 window_end) {
+    const std::array views = {source.View(true, 0)};
+    const std::array params = {
+        static_cast<s32>(source.pixel_format),
+        static_cast<s32>(dest.pixel_format),
+        static_cast<s32>(dest.addr - source.addr),
+        static_cast<s32>(source.stride),
+        static_cast<s32>(source.height),
+        static_cast<s32>(dest.stride),
+        static_cast<s32>(dest.height),
+        static_cast<s32>(dest.res_scale),
+        static_cast<s32>(window_begin),
+        static_cast<s32>(window_end),
+    };
+    VideoCore::TextureCopy draw = copy;
+    draw.src_offset = copy.dst_offset;
+    return DrawReinterpret(source, dest, draw, reinterpret.alias, views, params);
+}
+
+bool TextureRuntime::DrawReinterpret(Surface& source, Surface& dest,
+                                     const VideoCore::TextureCopy& copy, const DkShader& shader,
+                                     std::span<const DkImageView> views,
+                                     std::span<const s32> params) {
     if (source.Image() == nullptr || dest.Image() == nullptr) {
         return false;
     }
@@ -413,14 +612,14 @@ bool TextureRuntime::ConvertD24S8ToRGBA8(Surface& source, Surface& dest,
     const Common::Vec2i src_delta{static_cast<int>(copy.src_offset.x - copy.dst_offset.x),
                                   static_cast<int>(copy.src_offset.y - copy.dst_offset.y)};
     std::memcpy(reinterpret.data_cpu + slot, &src_delta, sizeof(src_delta));
+    std::memcpy(reinterpret.data_cpu + slot + sizeof(src_delta), params.data(),
+                params.size_bytes());
 
-    const DkImageView depth_view = source.View(true, copy.src_level);
-    DkImageView stencil_view = depth_view;
-    stencil_view.dsSource = DkDsSource_Stencil;
     auto* const descriptors = reinterpret_cast<DkImageDescriptor*>(
         reinterpret.data_cpu + slot + ReinterpretDescriptorOffset);
-    dkImageDescriptorInitialize(&descriptors[0], &depth_view, false, false);
-    dkImageDescriptorInitialize(&descriptors[1], &stencil_view, false, false);
+    for (std::size_t i = 0; i < views.size(); ++i) {
+        dkImageDescriptorInitialize(&descriptors[i], &views[i], false, false);
+    }
 
     DkCmdBuf cmdbuf = TransferBegin(GpuWork::Reinterpret);
     dkCmdBufBarrier(cmdbuf, DkBarrier_Fragments,
@@ -456,16 +655,20 @@ bool TextureRuntime::ConvertD24S8ToRGBA8(Surface& source, Surface& dest,
     dkCmdBufBindColorWriteState(cmdbuf, &color_write_state);
     dkCmdBufBindDepthStencilState(cmdbuf, &depth_stencil_state);
 
-    const DkShader* const shaders[2] = {&reinterpret.vertex, &reinterpret.d24s8_to_rgba8};
+    const DkShader* const shaders[2] = {&reinterpret.vertex, &shader};
     dkCmdBufBindShaders(cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
     dkCmdBufBindImageDescriptorSet(cmdbuf,
-                                   reinterpret.data_gpu + slot + ReinterpretDescriptorOffset, 2);
+                                   reinterpret.data_gpu + slot + ReinterpretDescriptorOffset,
+                                   static_cast<u32>(views.size()));
     dkCmdBufBindSamplerDescriptorSet(cmdbuf, reinterpret.data_gpu, 1);
     dkCmdBufBindUniformBuffer(cmdbuf, DkStage_Fragment, 0, reinterpret.data_gpu + slot,
                               DK_UNIFORM_BUF_ALIGNMENT);
-    const std::array<DkResHandle, 2> handles = {dkMakeTextureHandle(0, 0),
-                                                dkMakeTextureHandle(1, 0)};
-    dkCmdBufBindTextures(cmdbuf, DkStage_Fragment, 0, handles.data(), handles.size());
+    std::array<DkResHandle, 2> handles{};
+    for (u32 i = 0; i < views.size(); ++i) {
+        handles[i] = dkMakeTextureHandle(i, 0);
+    }
+    dkCmdBufBindTextures(cmdbuf, DkStage_Fragment, 0, handles.data(),
+                         static_cast<u32>(views.size()));
     dkCmdBufBindVtxAttribState(cmdbuf, nullptr, 0);
     dkCmdBufBindVtxBufferState(cmdbuf, nullptr, 0);
     dkCmdBufDraw(cmdbuf, DkPrimitive_Triangles, 3, 1, 0, 0);

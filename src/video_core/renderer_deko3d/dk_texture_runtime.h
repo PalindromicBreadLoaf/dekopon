@@ -95,6 +95,9 @@ public:
     /// Attempts to reinterpret a rectangle of source to another rectangle of dest.
     bool Reinterpret(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
 
+    bool CopyAliased(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy,
+                     u32 window_begin, u32 window_end);
+
     /// Fills the rectangle of the texture with the clear value provided.
     void ClearTexture(Surface& surface, const VideoCore::TextureClear& clear);
 
@@ -141,6 +144,10 @@ private:
 
     bool CreateReinterpretResources();
     bool ConvertD24S8ToRGBA8(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+    bool ConvertColor16(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy);
+    bool DrawReinterpret(Surface& source, Surface& dest, const VideoCore::TextureCopy& copy,
+                         const DkShader& shader, std::span<const DkImageView> views,
+                         std::span<const s32> params);
 
     struct ReinterpretResources {
         DkMemBlock code = nullptr;
@@ -149,6 +156,8 @@ private:
         DkGpuAddr data_gpu = 0;
         DkShader vertex{};
         DkShader d24s8_to_rgba8{};
+        DkShader color16{};
+        DkShader alias{};
         FencedRing ring;
         bool attempted = false;
         bool ready = false;
