@@ -272,6 +272,7 @@ static constexpr std::array<u32, 16> ExpandBitsToBytes = {
     }
 
     cmd_list.Reset(list, commands, size);
+    rasterizer->BeginCommandList();
 
     bool stop_requested = false;
     bool skip_fast_path = false;

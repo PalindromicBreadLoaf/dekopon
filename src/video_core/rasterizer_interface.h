@@ -43,6 +43,8 @@ public:
     /// Draw the current batch of triangles
     virtual void DrawTriangles() = 0;
 
+    virtual void BeginCommandList() {}
+
     /// Notify rasterizer that all caches should be flushed to 3DS memory
     virtual void FlushAll() = 0;
 

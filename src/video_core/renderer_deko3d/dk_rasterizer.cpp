@@ -284,6 +284,10 @@ void RasterizerDeko3D::SetupStaticDescriptors() {
     dkImageDescriptorInitialize(&image_descriptors[NullCubeImageSlot], &cube_view, false, false);
 }
 
+void RasterizerDeko3D::BeginCommandList() {
+    ++vertex_epoch;
+}
+
 void RasterizerDeko3D::TickFrame() {
     res_cache.TickFrame();
 }
@@ -311,6 +315,9 @@ u8* RasterizerDeko3D::MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32
     }
     if (wrapped && &buf == &uniform_buffer) {
         uniforms_stale = true;
+    }
+    if (wrapped && &buf == &stream_buffer) {
+        ++vertex_epoch;
     }
     if (out_wrapped != nullptr) {
         *out_wrapped = wrapped;
@@ -939,19 +946,29 @@ bool RasterizerDeko3D::SetupVertexArray() {
         const PAddr data_addr =
             base_address + loader.data_offset + (vs_input_index_min * loader.byte_count);
         const u32 data_size = loader.byte_count * vertex_num;
-        res_cache.FlushRegion(data_addr, data_size);
-
-        const auto src_ref = memory.GetPhysicalRef(data_addr);
-        if (!src_ref || src_ref.GetSize() < data_size) {
-            return false;
-        }
-
+        const u64 key = (u64{data_addr} << 32) | data_size;
+        VertexCopy& copy = vertex_copies[(key * 0x9E3779B97F4A7C15ull) >> 56];
         u32 buffer_offset = 0;
-        u8* dst = MapStream(stream_buffer, data_size, 4, buffer_offset);
-        if (dst == nullptr) {
-            return false;
+        if (copy.key == key && copy.epoch == vertex_epoch &&
+            !res_cache.MayHaveDirtyData(data_addr, data_size)) {
+            static Common::HorizonProfiling::Counter reuses{"dk.vertex_reuses"};
+            reuses.Add();
+            buffer_offset = copy.offset;
+        } else {
+            res_cache.FlushRegion(data_addr, data_size);
+
+            const auto src_ref = memory.GetPhysicalRef(data_addr);
+            if (!src_ref || src_ref.GetSize() < data_size) {
+                return false;
+            }
+
+            u8* dst = MapStream(stream_buffer, data_size, 4, buffer_offset);
+            if (dst == nullptr) {
+                return false;
+            }
+            std::memcpy(dst, src_ref.GetPtr(), data_size);
+            copy = {key, vertex_epoch, buffer_offset};
         }
-        std::memcpy(dst, src_ref.GetPtr(), data_size);
 
         accel_buffers[binding] = {loader.byte_count, 0};
         accel_buffer_addrs[binding] = stream_buffer.gpu_addr + buffer_offset;

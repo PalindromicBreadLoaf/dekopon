@@ -50,6 +50,7 @@ public:
     ~RasterizerDeko3D() override;
 
     void TickFrame();
+    void BeginCommandList() override;
 
     void LoadDefaultDiskResources(const std::atomic_bool& stop_loading,
                                   const VideoCore::DiskResourceLoadCallback& callback) override;
@@ -198,6 +199,14 @@ private:
     std::array<u32, MaxVertexBindings> accel_buffer_sizes{};
     std::array<bool, 16> accel_enabled_attribs{};
     u32 accel_binding_count = 0;
+
+    struct VertexCopy {
+        u64 key;
+        u32 epoch;
+        u32 offset;
+    };
+    std::array<VertexCopy, 256> vertex_copies{};
+    u32 vertex_epoch = 1;
     DkGpuAddr accel_index_addr = 0;
     DkIdxFormat accel_index_format = DkIdxFormat_Uint16;
 
