@@ -9,6 +9,7 @@
 
 #include "common/archives.h"
 #include "common/hacks/hack_manager.h"
+#include "common/horizon_profiling.h"
 #include "common/microprofile.h"
 #include "common/settings.h"
 #include "core/arm/arm_interface.h"
@@ -202,6 +203,13 @@ void GPU::SetInterruptHandler(Service::GSP::InterruptHandler handler) {
 
 // The CPU is about to read what the GPU produced, so the queue has to drain either way.
 void GPU::FlushRegion(PAddr addr, u32 size) {
+    // Under the async GPU thread a stale clear bit can only come from work whose completion
+    // interrupt the GPU thread has not raised yet.
+    if (!impl->rasterizer->MayHaveDirtyData(addr, size)) {
+        return;
+    }
+    static Common::HorizonProfiling::Counter dirty_reads{"gpu.flush_dirty"};
+    dirty_reads.Add();
     SyncGpuThread();
     impl->rasterizer->FlushRegion(addr, size);
 }

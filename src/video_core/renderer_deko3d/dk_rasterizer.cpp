@@ -1467,6 +1467,10 @@ void RasterizerDeko3D::FlushRegion(PAddr addr, u32 size) {
     res_cache.FlushRegion(addr, size);
 }
 
+bool RasterizerDeko3D::MayHaveDirtyData(PAddr addr, u32 size) const {
+    return res_cache.MayHaveDirtyData(addr, size);
+}
+
 void RasterizerDeko3D::InvalidateRegion(PAddr addr, u32 size) {
     res_cache.InvalidateRegion(addr, size);
 }

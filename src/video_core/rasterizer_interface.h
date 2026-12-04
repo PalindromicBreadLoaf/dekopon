@@ -49,6 +49,13 @@ public:
     /// Notify rasterizer that any caches of the specified region should be flushed to 3DS memory
     virtual void FlushRegion(PAddr addr, u32 size) = 0;
 
+    /// False only if no GPU-written data in the region is waiting to be flushed.
+    /// Must be safe to call from any thread.
+    [[nodiscard]] virtual bool MayHaveDirtyData([[maybe_unused]] PAddr addr,
+                                                [[maybe_unused]] u32 size) const {
+        return true;
+    }
+
     /// Notify rasterizer that any caches of the specified region should be invalidated
     virtual void InvalidateRegion(PAddr addr, u32 size) = 0;
 

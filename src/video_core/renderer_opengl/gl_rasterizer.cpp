@@ -856,6 +856,10 @@ void RasterizerOpenGL::FlushRegion(PAddr addr, u32 size) {
     res_cache.FlushRegion(addr, size);
 }
 
+bool RasterizerOpenGL::MayHaveDirtyData(PAddr addr, u32 size) const {
+    return res_cache.MayHaveDirtyData(addr, size);
+}
+
 void RasterizerOpenGL::InvalidateRegion(PAddr addr, u32 size) {
     res_cache.InvalidateRegion(addr, size);
 }

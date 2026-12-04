@@ -1580,6 +1580,7 @@ void RasterizerCache<T>::ClearAll(bool flush) {
     // Remove the whole cache without really looking at it.
     cached_pages -= flush_interval;
     dirty_regions.clear();
+    dirty_pages.ClearAll();
     page_table.clear();
 }
 
@@ -1631,6 +1632,16 @@ void RasterizerCache<T>::FlushRegion(PAddr addr, u32 size, SurfaceId flush_surfa
 
     // Reset dirty regions
     dirty_regions -= flushed_intervals;
+
+    if (size <= Memory::CITRA_PAGE_SIZE) {
+        const PAddr first_page = Common::AlignDown(addr, Memory::CITRA_PAGE_SIZE);
+        for (PAddr page = first_page; page < addr + size; page += Memory::CITRA_PAGE_SIZE) {
+            const SurfaceInterval page_interval(page, page + Memory::CITRA_PAGE_SIZE);
+            if (!boost::icl::intersects(dirty_regions, page_interval)) {
+                dirty_pages.Clear(page);
+            }
+        }
+    }
 }
 
 template <class T>
@@ -1704,6 +1715,7 @@ void RasterizerCache<T>::InvalidateRegion(PAddr addr, u32 size, SurfaceId region
     });
 
     if (region_owner_id) {
+        dirty_pages.Mark(addr, addr + size);
         const auto it = dirty_regions.find(addr);
         if (it == dirty_regions.end() || it->second != region_owner_id ||
             !boost::icl::contains(it->first, invalid_interval)) {

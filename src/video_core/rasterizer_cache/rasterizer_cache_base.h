@@ -15,6 +15,7 @@
 #include <boost/icl/interval_map.hpp>
 #include <tsl/robin_map.h>
 
+#include "video_core/rasterizer_cache/dirty_page_map.h"
 #include "video_core/rasterizer_cache/framebuffer_base.h"
 #include "video_core/rasterizer_cache/sampler_params.h"
 #include "video_core/rasterizer_cache/surface_debug.h"
@@ -132,6 +133,11 @@ public:
 
     /// Write any cached resources overlapping the region back to memory (if dirty)
     void FlushRegion(PAddr addr, u32 size, SurfaceId flush_surface = {});
+
+    /// Safe to call from any thread.
+    [[nodiscard]] bool MayHaveDirtyData(PAddr addr, u32 size) const {
+        return dirty_pages.MayBeDirty(addr, size);
+    }
 
     /// Mark region as being invalidated by region_owner (nullptr if 3DS memory)
     void InvalidateRegion(PAddr addr, u32 size, SurfaceId region_owner = {});
@@ -417,6 +423,7 @@ private:
     Common::SlotVector<Sampler> slot_samplers;
     Common::SlotVector<Framebuffer> slot_framebuffers;
     SurfaceMap dirty_regions;
+    DirtyPageMap dirty_pages;
     PageMap cached_pages;
     u32 resolution_scale_factor;
     u8 sample_count;
