@@ -261,19 +261,18 @@ TevStageConfig NormalizeTevStage(const TevStageConfig& stage, u32 stage_index, b
     }
 
     // The multipliers are uniforms. The config only keeps them where they decide whether the
-    // stage passes the previous output through unchanged.
+    // stage, or just its alpha, passes the previous output through unchanged.
     TevStageConfig result = MakeTevStage(color, alpha);
-    if (!IsPassThroughTevStage(result, false)) {
-        result.scales_raw = 0;
-        return result;
-    }
     if (IsPassThroughTevStage(result, true)) {
         return pass_through;
     }
-    if (result.GetColorMultiplier() == 1) {
+    if (!IsPassThroughTevStage(result, false)) {
         result.color_scale.Assign(0);
     }
-    if (result.GetAlphaMultiplier() == 1) {
+    const bool alpha_shape = result.alpha_op == TevOperation::Replace &&
+                             result.alpha_source1 == TevSource::Previous &&
+                             result.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha;
+    if (!alpha_shape || result.color_op == TevOperation::Dot3_RGBA) {
         result.alpha_scale.Assign(0);
     }
     return result;

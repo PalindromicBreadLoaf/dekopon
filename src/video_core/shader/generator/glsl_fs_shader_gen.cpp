@@ -36,6 +36,14 @@ static bool IsPassThroughTevStage(const Pica::TexturingRegs::TevStageConfig& sta
             stage.GetColorMultiplier() == 1 && stage.GetAlphaMultiplier() == 1);
 }
 
+static bool IsPassThroughTevAlpha(const Pica::TexturingRegs::TevStageConfig& stage) {
+    using TevStageConfig = Pica::TexturingRegs::TevStageConfig;
+    return stage.alpha_op == TevStageConfig::Operation::Replace &&
+           stage.alpha_source1 == TevStageConfig::Source::Previous &&
+           stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
+           stage.GetAlphaMultiplier() == 1;
+}
+
 /// Scale of a lighting LUT (0 to 6 for d0, d1, sp, fr, rr, rg, rb), from the uniforms
 static std::string LutScale(u32 lut) {
     return fmt::format("lighting_lut_scale[{}].{}", lut / 4, "xyzw"[lut % 4]);
@@ -327,7 +335,7 @@ void FragmentModule::WriteEarlyAlphaTest() {
            "float alpha_results_3 = 0.0;\n";
     for (u32 index = 0; index < config.texture.tev_stages.size(); ++index) {
         const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
-        if (!IsPassThroughTevStage(stage)) {
+        if (!IsPassThroughTevAlpha(stage)) {
             out += "alpha_results_1 = ";
             AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
             out += ";\nalpha_results_2 = ";
@@ -336,7 +344,8 @@ void FragmentModule::WriteEarlyAlphaTest() {
             AppendAlphaModifier(stage.alpha_modifier3, stage.alpha_source3, index);
             out += ";\ncombiner_output.a = clamp(byteround(";
             AppendAlphaCombiner(stage.alpha_op);
-            out += fmt::format(") * {}.0, 0.0, 1.0);\n", stage.GetAlphaMultiplier());
+            out += fmt::format(") * tev_scale[{}].{}, 0.0, 1.0);\n", index / 2,
+                               index % 2 == 0 ? 'y' : 'w');
         }
         out += "combiner_buffer = next_combiner_buffer;\n";
         if (config.TevStageUpdatesCombinerBufferAlpha(index)) {
@@ -566,9 +575,15 @@ void FragmentModule::WriteTevStage(u32 index) {
         AppendColorCombiner(stage.color_op);
         out += ");\n";
 
+        // Previous alpha is already rounded and clamped.
+        const bool alpha_pass_through =
+            stage.color_op != Pica::TexturingRegs::TevStageConfig::Operation::Dot3_RGBA &&
+            IsPassThroughTevAlpha(stage);
         if (stage.color_op == Pica::TexturingRegs::TevStageConfig::Operation::Dot3_RGBA) {
             // result of Dot3_RGBA operation is also placed to the alpha component
             out += fmt::format("float alpha_output_{0} = color_output_{0}[0];\n", index);
+        } else if (alpha_pass_through) {
+            out += fmt::format("float alpha_output_{} = combiner_output.a;\n", index);
         } else {
             out += "alpha_results_1 = ";
             AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
@@ -584,10 +599,14 @@ void FragmentModule::WriteTevStage(u32 index) {
 
         const char* const scale_components = index % 2 == 0 ? "xy" : "zw";
         out += fmt::format("combiner_output = vec4("
-                           "clamp(color_output_{} * tev_scale[{}].{}, vec3(0.0), vec3(1.0)), "
-                           "clamp(alpha_output_{} * tev_scale[{}].{}, 0.0, 1.0));\n",
-                           index, index / 2, scale_components[0], index, index / 2,
-                           scale_components[1]);
+                           "clamp(color_output_{} * tev_scale[{}].{}, vec3(0.0), vec3(1.0)), ",
+                           index, index / 2, scale_components[0]);
+        if (alpha_pass_through) {
+            out += fmt::format("alpha_output_{});\n", index);
+        } else {
+            out += fmt::format("clamp(alpha_output_{} * tev_scale[{}].{}, 0.0, 1.0));\n", index,
+                               index / 2, scale_components[1]);
+        }
     }
 
     out += "combiner_buffer = next_combiner_buffer;\n";
