@@ -921,14 +921,17 @@ void FragmentModule::WriteLighting() {
         const auto shadow_primary = shadow_primary_enable ? " * shadow.rgb" : "";
         const auto shadow_secondary = shadow_secondary_enable ? " * shadow.rgb" : "";
 
+        // Shared by both sums so the attenuation LUTs are fetched once per light.
+        out += fmt::format("float atten_{} = {} * {};\n", light_index, dist_atten, spot_atten);
+
         // Compute primary fragment color (diffuse lighting) function
         out += fmt::format(
-            "diffuse_sum.rgb += (({}.diffuse * dot_product{}) + {}.ambient) * {} * {};\n",
-            light_src, shadow_primary, light_src, dist_atten, spot_atten);
+            "diffuse_sum.rgb += (({}.diffuse * dot_product{}) + {}.ambient) * atten_{};\n",
+            light_src, shadow_primary, light_src, light_index);
 
         // Compute secondary fragment color (specular lighting) function
-        out += fmt::format("specular_sum.rgb += ({} + {}) * clamp_highlights * {} * {}{};\n",
-                           specular_0, specular_1, dist_atten, spot_atten, shadow_secondary);
+        out += fmt::format("specular_sum.rgb += ({} + {}) * clamp_highlights * atten_{}{};\n",
+                           specular_0, specular_1, light_index, shadow_secondary);
     }
 
     // Apply shadow attenuation to alpha components if enabled
