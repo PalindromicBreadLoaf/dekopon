@@ -116,7 +116,7 @@
 [submodule "externals/borealis/borealis"]
 	path = externals/borealis/borealis
 	url = https://github.com/PalindromicBreadLoaf/borealis.git
-	branch = porpoise
+	branch = dekopon
 [submodule "externals/glm"]
 	path = externals/glm
 	url = https://github.com/g-truc/glm
