@@ -27,11 +27,6 @@ add_executable(citra_switch
     emu_window.cpp
     emu_window.h
     emulation.cpp
-    # The exception entry stub must be a strong symbol in the executable itself so the linker picks
-    # it over libnx's weak __libnx_exception_entry.
-    horizon_exception.cpp
-    horizon_exception_entry.S
-    horizon_exception_entry.h
     bench.cpp
     bench.h
     horizon_sampler.cpp
@@ -65,8 +60,6 @@ add_executable(citra_switch
     shell/shell_updater.h
     updater.cpp
     updater.h
-    usb_storage.cpp
-    usb_storage.h
 )
 
 if (NOT ENABLE_VULKAN)
@@ -74,12 +67,25 @@ if (NOT ENABLE_VULKAN)
 endif()
 
 # oaknut_horizon_jit is pulled in transitively via oaknut
-target_link_libraries(citra_switch PRIVATE citra_core citra_common inih usbhsfs oaknut borealis)
+target_link_libraries(citra_switch PRIVATE citra_core citra_common inih oaknut borealis)
 
-find_library(DEKO3D_RELEASE_LIBRARY deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
-set(DEKOPON_DEKO3D_LIBRARY "${DEKO3D_RELEASE_LIBRARY}" CACHE FILEPATH
-    "deko3d archive linked into the NRO, e.g. a debug libdeko3dd.a")
-target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
+if (OUNCE)
+    target_sources(citra_switch PRIVATE ounce_libc_compat.cpp usb_storage_stub.cpp)
+    target_link_libraries(citra_switch PRIVATE deko3d kaihen)
+else()
+    target_sources(citra_switch PRIVATE
+        horizon_exception.cpp
+        horizon_exception_entry.S
+        horizon_exception_entry.h
+        usb_storage.cpp
+        usb_storage.h)
+    target_link_libraries(citra_switch PRIVATE usbhsfs)
+
+    find_library(DEKO3D_RELEASE_LIBRARY deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
+    set(DEKOPON_DEKO3D_LIBRARY "${DEKO3D_RELEASE_LIBRARY}" CACHE FILEPATH
+        "deko3d archive linked into the NRO")
+    target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
+endif()
 
 if (ENABLE_LSFG AND ENABLE_VULKAN)
     target_link_libraries(citra_switch PRIVATE vulkan-headers)
@@ -141,23 +147,30 @@ set(DK_ROMFS_FILES "${DK_ROMFS_STAMP}")
 
 # Compile deko3d shaders with uam and pack them into the romfs.
 if (ENABLE_DEKO3D)
-    # This is scuffed but will be replaced with libuamrt whenever I get around
-    # to finishing that
-    find_program(MESON_EXE NAMES meson REQUIRED)
-    find_program(NINJA_EXE NAMES ninja REQUIRED)
-    set(UAM_HOST_DIR "${CMAKE_BINARY_DIR}/uam-host")
-    set(UAM_EXE "${UAM_HOST_DIR}/uam")
-    include(ExternalProject)
-    ExternalProject_Add(uam_host
-        SOURCE_DIR "${UAM_ROOT}"
-        BINARY_DIR "${UAM_HOST_DIR}"
-        CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env --unset=CC --unset=CXX --unset=CFLAGS
-            --unset=CXXFLAGS --unset=LDFLAGS
-            "${MESON_EXE}" setup "${UAM_HOST_DIR}" "${UAM_ROOT}" --buildtype=release
-        BUILD_COMMAND "${NINJA_EXE}" -C "${UAM_HOST_DIR}"
-        BUILD_ALWAYS ON
-        BUILD_BYPRODUCTS "${UAM_EXE}"
-        INSTALL_COMMAND "")
+    if (OUNCE)
+        find_program(UAM_EXE NAMES uam2 HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        set(UAM_HOST_TARGET "")
+    else()
+        # This is scuffed but will be replaced with libuamrt whenever I get around
+        # to finishing that
+        find_program(MESON_EXE NAMES meson REQUIRED)
+        find_program(NINJA_EXE NAMES ninja REQUIRED)
+        set(UAM_HOST_DIR "${CMAKE_BINARY_DIR}/uam-host")
+        set(UAM_EXE "${UAM_HOST_DIR}/uam")
+        include(ExternalProject)
+        ExternalProject_Add(uam_host
+            SOURCE_DIR "${UAM_ROOT}"
+            BINARY_DIR "${UAM_HOST_DIR}"
+            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env --unset=CC --unset=CXX --unset=CFLAGS
+                --unset=CXXFLAGS --unset=LDFLAGS
+                "${MESON_EXE}" setup "${UAM_HOST_DIR}" "${UAM_ROOT}" --buildtype=release
+            BUILD_COMMAND "${NINJA_EXE}" -C "${UAM_HOST_DIR}"
+            BUILD_ALWAYS ON
+            BUILD_BYPRODUCTS "${UAM_EXE}"
+            INSTALL_COMMAND "")
+
+        set(UAM_HOST_TARGET uam_host)
+    endif()
 
     set(DK_SHADER_SRC_DIR "${CMAKE_SOURCE_DIR}/src/video_core/renderer_deko3d/shaders")
     set(DK_ROMFS_SHADER_DIR "${DK_ROMFS_DIR}/shaders")
@@ -170,7 +183,7 @@ if (ENABLE_DEKO3D)
             OUTPUT "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh"
             COMMAND "${UAM_EXE}" -s ${STAGE}
                 -o "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh" "${DK_SHADER_SRC_DIR}/${NAME}.glsl"
-            DEPENDS "${DK_SHADER_SRC_DIR}/${NAME}.glsl" uam_host "${UAM_EXE}"
+            DEPENDS "${DK_SHADER_SRC_DIR}/${NAME}.glsl" ${UAM_HOST_TARGET} "${UAM_EXE}"
             COMMENT "uam ${STAGE}: ${NAME}.glsl -> ${NAME}.dksh"
             VERBATIM
         )

@@ -32,7 +32,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef __SWITCH2__
+extern "C" char __start__[];
+#else
 extern "C" void _start();
+#endif
 extern "C" char __end__[];
 extern "C" char* fake_heap_start;
 extern "C" char* fake_heap_end;
@@ -872,7 +876,11 @@ void StartProfileCapture(float seconds, const std::string& description,
 
     s_capture = Capture{};
     s_capture.seconds = seconds;
+#ifdef __SWITCH2__
+    s_capture.module_start = reinterpret_cast<std::uintptr_t>(__start__);
+#else
     s_capture.module_start = reinterpret_cast<std::uintptr_t>(&_start);
+#endif
     s_capture.module_end = reinterpret_cast<std::uintptr_t>(__end__);
     ScanJitRegions();
 

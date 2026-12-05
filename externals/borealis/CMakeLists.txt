@@ -2,7 +2,11 @@
 # Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-find_program(BOREALIS_UAM_EXECUTABLE uam HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+if (OUNCE)
+    find_program(BOREALIS_UAM_EXECUTABLE uam2 HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+else()
+    find_program(BOREALIS_UAM_EXECUTABLE uam HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+endif()
 
 set(_brls "${CMAKE_CURRENT_SOURCE_DIR}/borealis/library")
 set(_brls_extern "${_brls}/lib/extern")
@@ -53,6 +57,9 @@ target_compile_definitions(borealis PUBLIC
 target_compile_options(borealis PRIVATE -w -fexceptions)
 
 target_link_libraries(borealis PUBLIC brls_yoga brls_tinyxml2 brls_glm fmt::fmt)
+if (OUNCE)
+    target_link_libraries(borealis PUBLIC deko3d)
+endif()
 set_target_properties(borealis PROPERTIES CXX_STANDARD 17)
 
 set(BOREALIS_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")

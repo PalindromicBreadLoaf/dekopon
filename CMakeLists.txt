@@ -108,9 +108,14 @@ endif()
 # Nintendo Switch target detection.
 if (CMAKE_SYSTEM_NAME STREQUAL "NintendoSwitch")
     set(DEKOPON ON)
-    set(DEKOPON_VERSION "3.0.0-RC1")
+    set(DEKOPON_VERSION "4.0.0-RC1")
     set(ARCHITECTURE "arm64")
-    message(STATUS "Building for Nintendo Switch")
+    if (NINTENDO_SWITCH2)
+        set(OUNCE ON)
+        message(STATUS "Building for Nintendo Switch 2")
+    else()
+        message(STATUS "Building for Nintendo Switch")
+    endif()
 endif()
 
 # Track which options were explicitly set by the user (for libretro conflict detection)
@@ -230,6 +235,8 @@ if (DEKOPON)
     set(ENABLE_SCRIPTING OFF CACHE BOOL "Disabled for Switch" FORCE)
     set(ENABLE_GDBSTUB OFF CACHE BOOL "Disabled for Switch" FORCE)
     set(ENABLE_TESTS OFF CACHE BOOL "Disabled for Switch" FORCE)
+    set(ENABLE_FFMPEG OFF CACHE BOOL "Disabled for Switch" FORCE)
+    set(ENABLE_SURFACE_VIEWER OFF CACHE BOOL "Disabled for Switch" FORCE)
 
     # Native libnx ports of all of these are provided.
     set(ENABLE_CUBEB OFF CACHE BOOL "Disabled for Switch" FORCE)
@@ -246,6 +253,10 @@ if (DEKOPON)
     set(ENABLE_LTO ON CACHE BOOL "Enabled for Switch")
 
     set(ENABLE_SOFTWARE_RENDERER ON CACHE BOOL "Kept for accuracy checks" FORCE)
+
+    if (OUNCE)
+        set(ENABLE_DEKO3D ON CACHE BOOL "Required on Switch 2" FORCE)
+    endif()
 
     if (ENABLE_DEKO3D)
         set(ENABLE_VULKAN OFF CACHE BOOL "Superseded by Deko3D" FORCE)
@@ -264,7 +275,7 @@ if (DEKOPON)
 endif()
 
 # Frame generation borrows Lossless Scaling's interpolation chain.
-CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND (ENABLE_VULKAN OR ENABLE_DEKO3D)" OFF)
+CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND NOT OUNCE AND (ENABLE_VULKAN OR ENABLE_DEKO3D)" OFF)
 
 # Pass the following values to C++ land
 if (ENABLE_QT)

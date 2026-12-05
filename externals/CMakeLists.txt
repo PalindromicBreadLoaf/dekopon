@@ -486,7 +486,7 @@ if (ENABLE_OPENGL)
 endif()
 
 # Vulkan dependencies
-if (ENABLE_VULKAN)
+if (ENABLE_VULKAN OR OUNCE)
     # spirv-headers
     if(USE_SYSTEM_SPIRV_HEADERS)
         find_package(SPIRV-Headers REQUIRED)
@@ -578,13 +578,16 @@ if (ENABLE_VULKAN)
     endif()
 endif()
 
-# libusbhsfs for USB mass storage.
-if (DEKOPON)
+# libusbhsfs for USB mass storage; usb:hs is unavailable on Switch 2.
+if (DEKOPON AND NOT OUNCE)
     add_subdirectory(libusbhsfs EXCLUDE_FROM_ALL)
 endif()
 
 # borealis draws the launcher with deko3d regardless of game renderer.
 if (DEKOPON)
+    if (OUNCE)
+        include(Drako3D)
+    endif()
     add_subdirectory(borealis EXCLUDE_FROM_ALL)
     set(BOREALIS_ROMFS_DIR "${BOREALIS_ROMFS_DIR}" PARENT_SCOPE)
     set(BOREALIS_ROMFS_FILES ${BOREALIS_ROMFS_FILES} PARENT_SCOPE)
