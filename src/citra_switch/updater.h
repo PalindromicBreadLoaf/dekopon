@@ -12,6 +12,13 @@
 
 namespace SwitchFrontend {
 
+// Switch 2 (and soon to be Switch 1) builds are updated through hpak.
+#ifdef __SWITCH2__
+inline constexpr bool kSelfUpdateSupported = false;
+#else
+inline constexpr bool kSelfUpdateSupported = true;
+#endif
+
 enum class UpdateChannel {
     Stable,
     Prerelease,

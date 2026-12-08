@@ -873,7 +873,7 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                  QuickSection::Display},
                 Settings::values.show_fps);
     t << Toggle({"Shader Compile Notice",
-                 "Note on screen while shaders are being compiled (uses some performance).", EntryFlag::None,
+                 "Note on screen while shaders are being compiled.", EntryFlag::None,
                  QuickSection::Display},
                 Settings::values.show_shader_compile_notice);
 
@@ -891,23 +891,27 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                    AreCoverDownloadsEnabled, SetCoverDownloadsEnabled, true);
 
     t.Group("Updates");
-    t << LocalChoice(
-        "update_channel",
-        {"Update Channel", "Which GitHub releases the updater offers you."},
-        [] { return static_cast<int>(GetUpdateChannel()); },
-        [](int value) { SetUpdateChannel(static_cast<UpdateChannel>(value)); }, 0,
-        kUpdateChannelNames);
+    if constexpr (kSelfUpdateSupported) {
+        t << LocalChoice(
+            "update_channel",
+            {"Update Channel", "Which GitHub releases the updater offers you."},
+            [] { return static_cast<int>(GetUpdateChannel()); },
+            [](int value) { SetUpdateChannel(static_cast<UpdateChannel>(value)); }, 0,
+            kUpdateChannelNames);
+    }
     t << LocalBool("show_whats_new",
                    {"Show What's New", "Shows the release notes card after an update."},
                    IsWhatsNewCardEnabled, SetWhatsNewCardEnabled, true);
-    t << Modal({"Check for Updates", "Asks GitHub whether a newer build is available."},
-               SettingsModal::CheckForUpdates, [] { return std::string{CurrentVersion()}; });
-    t << Modal({"Release Notes", "Shows what changed in the build you are running."},
+    if constexpr (kSelfUpdateSupported) {
+        t << Modal({"Check for Updates", "Checks whether a newer build is available."},
+                   SettingsModal::CheckForUpdates, [] { return std::string{CurrentVersion()}; });
+    }
+    t << Modal({"Release Notes", "Shows what's changed since the last version."},
                SettingsModal::ReleaseNotes, [] { return std::string{CurrentVersion()}; });
 
     t.Group("Maintenance");
     t << Modal({"Reset All Settings",
-                "Returns every setting to a preset. Folders, titles and saves are untouched."},
+                "Returns every setting to a preset. Folders, titles, saves, etc. are untouched."},
                SettingsModal::ResetDefaults, [] { return std::string{"Choose"}; });
 }
 

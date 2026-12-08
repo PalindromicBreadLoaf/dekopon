@@ -175,7 +175,9 @@ std::vector<InfoSection> WelcomeSections() {
          {"- Graphics chooses the renderer, the resolution, and other such options.",
           "- Reset All Settings offers the Default, Performance, and Ultra Performance presets. "
           "Performance is recommended for most titles and minimum breakage.",
-          "- General holds the update channel, Check for Updates and the release notes."}},
+          kSelfUpdateSupported
+              ? "- General holds the update channel, Check for Updates, and the release notes."
+              : "- General holds the release notes."}},
     };
 }
 
@@ -407,6 +409,9 @@ void FinishCheck() {
         }
         return;
     }
+    if (!kSelfUpdateSupported) {
+        return;
+    }
     if (result.status == UpdateCheckStatus::Error) {
         if (manual) {
             ShowError(result.error);
@@ -457,7 +462,9 @@ void RunStartupChecks() {
             OpenWhatsNew();
         }
     }
-    BeginCheck(CheckKind::Silent);
+    if (kSelfUpdateSupported || s_pending_notes_view) {
+        BeginCheck(CheckKind::Silent);
+    }
 }
 
 void CheckForUpdates() {
