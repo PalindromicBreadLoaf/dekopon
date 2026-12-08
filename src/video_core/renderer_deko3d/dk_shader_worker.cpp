@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <utility>
+#include "common/deko3d_name.h"
 #include "common/horizon_thread.h"
 #include "common/thread.h"
 #include "video_core/renderer_deko3d/dk_shader_worker.h"
@@ -40,7 +41,7 @@ std::vector<ShaderWorker::Result> ShaderWorker::Collect() {
 }
 
 void ShaderWorker::Run() {
-    Common::SetCurrentThreadName("deko3d:ShaderWorker");
+    Common::SetCurrentThreadName(DEKO3D_NAME ":ShaderWorker");
     Common::Horizon::PinGraphicsSupportThread();
     while (true) {
         Job job;

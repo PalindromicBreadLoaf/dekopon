@@ -7,8 +7,9 @@
 #include <chrono>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
+
+#include <pthread.h>
 
 #include <lsfg/backend/cache_load.hpp>
 #include <lsfg/backend/device.hpp>
@@ -55,12 +56,19 @@ namespace Deko3D {
 
 namespace {
 
+constexpr std::size_t WorkerStackSize = 4 * 1024 * 1024;
+
 std::string_view ErrorName(lsfg::ErrorCode code) {
     return lsfg::error_name(code);
 }
 
 std::string CacheDirectory(bool performance_mode) {
-    return FileUtil::GetUserPath(FileUtil::UserPath::CacheDir) + "lsfg-deko3d/" +
+    return FileUtil::GetUserPath(FileUtil::UserPath::CacheDir) +
+#ifdef __SWITCH2__
+           "lsfg-drako3d/" +
+#else
+           "lsfg-deko3d/" +
+#endif
            (performance_mode ? "performance" : "quality");
 }
 
@@ -136,7 +144,8 @@ struct FrameGenerator::Impl {
     DkQueue queue;
     lsfg::backend::Device device;
 
-    std::thread worker;
+    pthread_t worker{};
+    bool worker_running{};
     std::atomic<bool> worker_done{};
     bool worker_success{};
     bool worker_mode{};
@@ -161,10 +170,24 @@ struct FrameGenerator::Impl {
     }
 
     ~Impl() {
-        if (worker.joinable()) {
-            worker.join();
-        }
+        JoinWorker();
         DestroyChain();
+    }
+
+    void JoinWorker() {
+        if (worker_running) {
+            pthread_join(worker, nullptr);
+            worker_running = false;
+        }
+    }
+
+    static void* RunWorker(void* self) {
+        Impl& impl = *static_cast<Impl*>(self);
+        Common::Horizon::PinGraphicsSupportThread();
+        impl.pending = {};
+        impl.worker_success = LoadCache(impl.worker_mode, impl.pending);
+        impl.worker_done.store(true, std::memory_order_release);
+        return nullptr;
     }
 
     void DestroyChain() {
@@ -181,23 +204,26 @@ struct FrameGenerator::Impl {
     void StartWorker(bool performance_mode) {
         worker_done = false;
         worker_mode = performance_mode;
-        worker = std::thread([this, performance_mode] {
-            Common::Horizon::PinGraphicsSupportThread();
-            pending = {};
-            worker_success = LoadCache(performance_mode, pending);
-            worker_done.store(true, std::memory_order_release);
-        });
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, WorkerStackSize);
+        worker_running = pthread_create(&worker, &attr, RunWorker, this) == 0;
+        pthread_attr_destroy(&attr);
+        if (!worker_running) {
+            LOG_ERROR(Render, "lsfg: could not start the preparation thread");
+            failed_mode = performance_mode;
+        }
     }
 
     Status Load(bool performance_mode) {
         if (loaded_mode == performance_mode) {
             return Status::Ready;
         }
-        if (worker.joinable()) {
+        if (worker_running) {
             if (!worker_done.load(std::memory_order_acquire)) {
                 return Status::Loading;
             }
-            worker.join();
+            JoinWorker();
             if (worker_success) {
                 DestroyChain();
                 cache = std::move(pending);

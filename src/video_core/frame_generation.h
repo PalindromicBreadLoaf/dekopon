@@ -29,6 +29,8 @@ const char* FrameGenerationStateName(FrameGenerationState state);
 void CountGuestFrame();
 void CountGuestVBlank();
 
+void SetDisplayRefreshHz(double hz);
+
 FrameGenerationDecision UpdateFrameGenerationGate();
 
 void PublishFrameGenerationDecision(const FrameGenerationDecision& decision);

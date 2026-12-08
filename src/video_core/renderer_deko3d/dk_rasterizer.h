@@ -40,7 +40,7 @@ class RendererBase;
 
 namespace Deko3D {
 
-// Deko3d rasterizer.
+// deko3d rasterizer.
 class RasterizerDeko3D : public VideoCore::RasterizerAccelerated {
 public:
     explicit RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore& pica,

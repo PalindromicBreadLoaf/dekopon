@@ -69,6 +69,8 @@ public:
 
     void SwapBuffers() override;
     void TryPresent(int timeout_ms, bool is_secondary) override;
+    /// Lays out for the swapchain, which this renderer sizes itself.
+    void UpdateCurrentFramebufferLayout(bool is_portrait_mode) override;
 
     static constexpr unsigned NumFramebuffers = 3;
     // How many frames' worth of CPU-written GPU resources may be in flight at once.
@@ -150,6 +152,9 @@ private:
     /// Runs the frame through the interpolation chain and presents the generated frames before
     /// it.
     bool PresentGenerated(FrameContext& frame);
+#ifdef __SWITCH2__
+    void UpdateRefreshRequest();
+#endif
     /// (Re)creates the image the screens are composed into for the chain.
     void EnsureComposeTarget(u32 width, u32 height);
     void DestroyComposeTarget();
@@ -172,6 +177,8 @@ private:
     std::array<DkImage, NumFramebuffers> framebuffers{};
     DkSwapchain swapchain = nullptr;
     u32 swap_interval = 1;
+    bool high_refresh_wanted = false;
+    bool high_refresh_requested = false;
 
     DkMemBlock code_memblock = nullptr;
     DkShader present_vsh{};

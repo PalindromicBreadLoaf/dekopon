@@ -8,6 +8,8 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <atomic>
+#include "common/deko3d_name.h"
 #include "common/color.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -86,15 +88,23 @@ void DecodeRow(Pica::PixelFormat format, const u8* src, u8* dst, u32 width) {
         dst[x * 4 + 3] = color.a();
     }
 }
+bool WantsHighRefresh() {
+#if defined(__SWITCH2__) && defined(ENABLE_LSFG)
+    return Settings::values.use_frame_generation.GetValue();
+#else
+    return false;
+#endif
+}
+
 } // namespace
 
 RendererDeko3D::RendererDeko3D(Core::System& system, Pica::PicaCore& pica_,
                                Frontend::EmuWindow& window, Frontend::EmuWindow* secondary_window)
     : VideoCore::RendererBase{system, window, secondary_window}, pica{pica_} {
-    // Deko3D stores the opaque nwindow here.
+    // deko3d stores the opaque nwindow here.
     void* window_handle = window.GetWindowInfo().render_surface;
     if (window_handle == nullptr) {
-        LOG_ERROR(Render, "Deko3d: no native window provided.");
+        LOG_ERROR(Render, DEKO3D_NAME ": no native window provided.");
         return;
     }
     InitDeko3D(window_handle);
@@ -110,18 +120,22 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
     DkDeviceMaker device_maker;
     dkDeviceMakerDefaults(&device_maker);
     device_maker.cbDebug = [](void*, const char* context, DkResult result, const char* message) {
-        LOG_ERROR(Render, "deko3d: {} (result {}): {}", context ? context : "?",
+        static std::atomic<int> warnings{0};
+        if (result == DkResult_Success && warnings.fetch_add(1) >= 8) {
+            return;
+        }
+        LOG_ERROR(Render, DEKO3D_NAME ": {} (result {}): {}", context ? context : "?",
                   static_cast<int>(result), message ? message : "");
         if (FILE* file = fopen("sdmc:/switch/dekopon/log/dk_errors.txt", "a")) {
-            std::fprintf(file, "deko3d: %s (result %d): %s\n", context ? context : "?",
+            std::fprintf(file, DEKO3D_NAME ": %s (result %d): %s\n", context ? context : "?",
                          static_cast<int>(result), message ? message : "");
             std::fclose(file);
         }
     };
     device = dkDeviceCreate(&device_maker);
 
-    // Size the swapchain to the current dock state so both 720p and 1080p are native.
-    const DisplayDimensions dims = QueryDisplayDimensions();
+    // Size the swapchain to the current dock state so the output is native.
+    const DisplayDimensions dims = QueryDisplayDimensions(WantsHighRefresh());
     fb_width = dims.width;
     fb_height = dims.height;
     CreateSwapchain(native_window, fb_width, fb_height);
@@ -134,6 +148,10 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
     queue_maker.flags |= DkQueueFlags_Compute;
 #endif
     queue_maker.perWarpScratchMemorySize = UamMaxPerWarpScratch;
+#ifdef __SWITCH2__
+    queue_maker.commandMemorySize = 8 * 1024 * 1024;
+    queue_maker.flushThreshold = queue_maker.commandMemorySize;
+#endif
     queue = dkQueueCreate(&queue_maker);
 
     DkMemBlockMaker memblock_maker;
@@ -174,7 +192,7 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
 
     shaders_ok = LoadShaders();
     if (!shaders_ok) {
-        LOG_ERROR(Render, "deko3d: present shaders unavailable. Things will be broken.");
+        LOG_ERROR(Render, DEKO3D_NAME ": present shaders unavailable. Things will be broken.");
     }
     SetupSampler();
     CreateOverlayFont();
@@ -187,7 +205,7 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height);
 
     initialized = true;
-    LOG_INFO(Render, "deko3d device initialized ({}x{}, {} framebuffers, shaders={})", fb_width,
+    LOG_INFO(Render, DEKO3D_NAME " device initialized ({}x{}, {} framebuffers, shaders={})", fb_width,
              fb_height, NumFramebuffers, shaders_ok);
 }
 
@@ -235,8 +253,12 @@ void RendererDeko3D::DestroySwapchain() {
     }
 }
 
+void RendererDeko3D::UpdateCurrentFramebufferLayout(bool is_portrait_mode) {
+    render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height, is_portrait_mode);
+}
+
 void RendererDeko3D::UpdateDisplayMode() {
-    const DisplayDimensions dims = QueryDisplayDimensions();
+    const DisplayDimensions dims = QueryDisplayDimensions(WantsHighRefresh());
     if (dims.width == fb_width && dims.height == fb_height) {
         return;
     }
@@ -250,7 +272,8 @@ void RendererDeko3D::UpdateDisplayMode() {
     fb_width = dims.width;
     fb_height = dims.height;
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height);
-    LOG_INFO(Render, "deko3d: display mode changed to {}x{}", fb_width, fb_height);
+    high_refresh_wanted = !WantsHighRefresh();
+    LOG_INFO(Render, DEKO3D_NAME ": display mode changed to {}x{}", fb_width, fb_height);
 }
 
 bool RendererDeko3D::LoadShaders() {
@@ -274,7 +297,7 @@ bool RendererDeko3D::LoadShaders() {
     for (std::size_t i = 0; i < specs.size(); ++i) {
         std::FILE* file = std::fopen(specs[i].path, "rb");
         if (file == nullptr) {
-            LOG_ERROR(Render, "deko3d: could not open shader {}", specs[i].path);
+            LOG_ERROR(Render, DEKO3D_NAME ": could not open shader {}", specs[i].path);
             return false;
         }
         std::fseek(file, 0, SEEK_END);
@@ -295,7 +318,8 @@ bool RendererDeko3D::LoadShaders() {
         total_size += AlignUp(static_cast<u32>(size), DK_SHADER_CODE_ALIGNMENT);
     }
 
-    const u32 code_size = AlignUp(total_size, DK_MEMBLOCK_ALIGNMENT);
+    const u32 code_size =
+        AlignUp(total_size + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT);
     DkMemBlockMaker memblock_maker;
     dkMemBlockMakerDefaults(&memblock_maker, device, code_size);
     memblock_maker.flags =
@@ -604,7 +628,7 @@ void RendererDeko3D::DrawOverlay(FrameContext& frame, const VideoCore::OverlayGe
     const u32 bytes = static_cast<u32>(geometry.vertices.size() * sizeof(float));
     const u32 offset = AlignUp(frame.overlay_offset, static_cast<u32>(sizeof(PresentVertex)));
     if (offset + bytes > OverlayMemorySize) {
-        LOG_WARNING(Render, "deko3d: overlay needs {} bytes, out of space", bytes);
+        LOG_WARNING(Render, DEKO3D_NAME ": overlay needs {} bytes, out of space", bytes);
         return;
     }
     frame.overlay_offset = offset + bytes;
@@ -757,7 +781,7 @@ void RendererDeko3D::SubmitFrameCommands(FrameContext& frame) {
 void RendererDeko3D::FinishPresent(FrameContext& frame, int slot) {
     SubmitFrameCommands(frame);
     const u32 wanted_interval = Settings::values.use_vsync.GetValue() ? 1 : 0;
-    if (wanted_interval != swap_interval) {
+    if (!high_refresh_requested && wanted_interval != swap_interval) {
         swap_interval = wanted_interval;
         dkSwapchainSetSwapInterval(swapchain, swap_interval);
     }
@@ -791,8 +815,27 @@ void RendererDeko3D::Present(FrameContext& frame) {
 }
 
 #ifdef ENABLE_LSFG
+#ifdef __SWITCH2__
+void RendererDeko3D::UpdateRefreshRequest() {
+    const bool want = Settings::values.use_frame_generation.GetValue();
+    const bool vsync = Settings::values.use_vsync.GetValue();
+    if (want != high_refresh_wanted) {
+        high_refresh_wanted = want;
+        high_refresh_requested = SetHighRefreshRequested(want, vsync) && want;
+        if (!want) {
+            swap_interval = vsync ? 1 : 0;
+        }
+    }
+    VideoCore::SetDisplayRefreshHz(high_refresh_requested ? QueryPresentRateHz() : 0.0);
+}
+#endif
+
 bool RendererDeko3D::PresentGenerated(FrameContext& frame) {
     using VideoCore::FrameGenerationState;
+
+#ifdef __SWITCH2__
+    UpdateRefreshRequest();
+#endif
 
     VideoCore::FrameGenerationDecision decision = VideoCore::UpdateFrameGenerationGate();
     if (decision.state == FrameGenerationState::Off) {
@@ -992,6 +1035,11 @@ void RendererDeko3D::ExitDeko3D() {
 #ifdef ENABLE_LSFG
     frame_generator.reset();
     DestroyComposeTarget();
+    if (high_refresh_requested) {
+        SetHighRefreshRequested(false, Settings::values.use_vsync.GetValue());
+        high_refresh_requested = false;
+        VideoCore::SetDisplayRefreshHz(0.0);
+    }
 #endif
     rasterizer.reset();
     runtime.reset();

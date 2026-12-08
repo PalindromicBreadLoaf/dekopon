@@ -126,7 +126,7 @@ constexpr int kAmiibosPerPage = 7;
 constexpr int kCameraImagesPerPage = 6;
 
 std::atomic<bool> s_open{false};
-std::atomic<bool> s_pause_in_menu{false};
+std::atomic<bool> s_pause_in_menu{true};
 int s_page = 0;
 int s_selected = 0;
 int s_cheat_page = 0;
@@ -141,6 +141,15 @@ int s_home_slot = 0;
 std::vector<FileEntry> s_amiibos;
 std::vector<FileEntry> s_camera_images;
 bool s_cheats_dirty = false;
+
+struct Picker {
+    bool open{};
+    std::string title;
+    std::vector<std::string> labels;
+    int setting{};
+    int selected{};
+    int scroll{};
+} s_picker;
 
 // Slot status strings.
 // Refreshed on demand so repaints don't stat the state directory.
@@ -574,7 +583,51 @@ void Activate(const Row& row) {
         return;
     }
     const SettingsRow& setting = s_settings[static_cast<std::size_t>(row.index)];
+    if (setting.options && setting.choose_option) {
+        s_picker.open = true;
+        s_picker.title = setting.label;
+        s_picker.labels = setting.options();
+        s_picker.setting = row.index;
+        s_picker.selected = setting.selected_option ? setting.selected_option() : 0;
+        s_picker.scroll = std::max(0, s_picker.selected - kMaxVisibleRows + 1);
+        return;
+    }
     setting.step(setting.boolean && setting.boolean() ? -1 : 1);
+}
+
+void MovePicker(int dir) {
+    const int count = static_cast<int>(s_picker.labels.size());
+    if (count == 0) {
+        return;
+    }
+    s_picker.selected = (s_picker.selected + dir + count) % count;
+    const int visible = std::min(count, kMaxVisibleRows);
+    s_picker.scroll = std::clamp(s_picker.scroll, s_picker.selected - visible + 1, s_picker.selected);
+    s_picker.scroll = std::clamp(s_picker.scroll, 0, count - visible);
+}
+
+void RepaintPicker() {
+    VideoCore::OverlayMenuState state;
+    state.visible = true;
+    state.title = "Quick Menu > " + s_picker.title;
+    state.hint = "A Select   B Back";
+    const int count = static_cast<int>(s_picker.labels.size());
+    const int visible = std::min(count, kMaxVisibleRows);
+    const int first = std::clamp(s_picker.scroll, 0, std::max(0, count - visible));
+    if (count > visible) {
+        state.hint += "   " + std::to_string(first + 1) + "-" + std::to_string(first + visible) +
+                      " of " + std::to_string(count);
+    }
+    const int current = s_settings[static_cast<std::size_t>(s_picker.setting)].selected_option
+                            ? s_settings[static_cast<std::size_t>(s_picker.setting)].selected_option()
+                            : -1;
+    state.selected = s_picker.selected - first;
+    for (int i = first; i < first + visible; ++i) {
+        const bool in_use = i == current;
+        state.items.push_back({s_picker.labels[static_cast<std::size_t>(i)],
+                               in_use ? "In use" : "", !in_use, false});
+    }
+    VideoCore::SetOverlayMenuState(state);
 }
 
 std::string ListSuffix(int page, int pages) {
@@ -600,6 +653,10 @@ const char* HintFor(Page page) {
 }
 
 void Repaint() {
+    if (s_picker.open) {
+        RepaintPicker();
+        return;
+    }
     const Page page = CurrentPage();
     VideoCore::OverlayMenuState state;
     state.visible = s_open.load(std::memory_order_relaxed);
@@ -661,6 +718,7 @@ void SetPauseInQuickMenu(bool enabled) {
 }
 
 void OpenQuickMenu() {
+    s_picker.open = false;
     s_page = static_cast<int>(Page::Home);
     s_selected = 0;
     s_scroll = 0;
@@ -781,6 +839,20 @@ bool StepSubList(const QuickMenuNav& nav) {
 
 QuickMenuAction UpdateQuickMenu(const QuickMenuNav& nav) {
     if (!IsQuickMenuOpen()) {
+        return QuickMenuAction::None;
+    }
+
+    if (s_picker.open) {
+        if (nav.cancel) {
+            s_picker.open = false;
+        } else if (nav.confirm) {
+            s_settings[static_cast<std::size_t>(s_picker.setting)].choose_option(s_picker.selected);
+            s_picker.open = false;
+            RebuildRows();
+        } else {
+            MovePicker(nav.up ? -1 : nav.down ? 1 : 0);
+        }
+        Repaint();
         return QuickMenuAction::None;
     }
 

@@ -49,7 +49,7 @@ public:
         return pool != nullptr;
     }
 
-    /// The Deko3d memory block backing this allocation.
+    /// The deko3d memory block backing this allocation.
     [[nodiscard]] DkMemBlock MemBlock() const noexcept;
 
     /// Byte offset of this allocation.

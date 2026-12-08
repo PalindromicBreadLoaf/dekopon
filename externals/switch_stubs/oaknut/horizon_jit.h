@@ -22,4 +22,7 @@ JitAllocation JitAllocate(std::size_t size);
 // Releases an allocation previously returned by JitAllocate.
 void JitFree(void* handle);
 
+// Makes `size` bytes written through rw at `offset` into the allocation visible at rx.
+void JitPublish(void* handle, std::size_t offset, std::size_t size);
+
 } // namespace oaknut::horizon

@@ -129,6 +129,9 @@ if ("arm64" IN_LIST ARCHITECTURE)
             switch_stubs/oaknut/horizon_jit.h
         )
         target_include_directories(oaknut_horizon_jit PUBLIC switch_stubs)
+        if (OUNCE)
+            target_link_libraries(oaknut_horizon_jit PRIVATE kaihen)
+        endif()
         target_include_directories(oaknut INTERFACE
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/switch_stubs>)
         # Since LTO is disabled, we need to propagate the libnx JIT shim to every oaknut consumer
@@ -594,7 +597,7 @@ if (DEKOPON)
 endif()
 
 # NXVK  is consumed as a set of prebuilt static archives rather than an add_subdirectory.
-if (DEKOPON AND ENABLE_VULKAN)
+if (DEKOPON AND ENABLE_VULKAN AND NOT OUNCE)
     set(NXVK_ROOT "${CMAKE_SOURCE_DIR}/externals/nxvk" CACHE PATH
         "Root of the NXVK checkout that holds the prebuilt driver archives")
 
@@ -662,9 +665,7 @@ if (DEKOPON AND ENABLE_VULKAN)
     )
 endif()
 
-# lsfg-vk
-# GPL-V3-or-later
-if (ENABLE_LSFG)
+if (ENABLE_LSFG_VK)
     set(_lsfg "${CMAKE_CURRENT_SOURCE_DIR}/lsfg-vk")
     set(_lsfg_src "")
     foreach(_dir

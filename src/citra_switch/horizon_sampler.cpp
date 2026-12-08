@@ -841,10 +841,14 @@ void JoinSampler() {
 }
 
 std::size_t FreeHeapBytes() {
+#ifdef __SWITCH2__
+    return 256 * 1024 * 1024;
+#else
     const struct mallinfo info = mallinfo();
     const std::size_t heap = static_cast<std::size_t>(fake_heap_end - fake_heap_start);
     const std::size_t used = std::min<std::size_t>(heap, info.arena);
     return heap - used + info.fordblks;
+#endif
 }
 
 bool AllocateSamples(std::size_t wanted) {

@@ -72,7 +72,7 @@ static_assert(sizeof(PresentUniformData) == 112,
               "PresentUniformData does not structure in shader!");
 
 class RendererVulkan : public VideoCore::RendererBase
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     ,
                        public OverlayRecorder
 #endif
@@ -142,7 +142,7 @@ private:
 
     void RecordOverlay(OverlayDraw overlay);
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     void RecordOverlays(vk::CommandBuffer cmdbuf, vk::Buffer vertex_buffer,
                         std::span<const OverlayDraw> overlays) override;
 #endif

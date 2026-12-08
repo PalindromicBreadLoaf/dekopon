@@ -4,6 +4,7 @@
 
 #include <string_view>
 #include <utility>
+#include "common/deko3d_name.h"
 #include "audio_core/dsp_interface.h"
 #if defined(ANDROID) && !defined(HAVE_LIBRETRO)
 #include "common/android_utils.h"
@@ -38,7 +39,7 @@ std::string_view GetGraphicsAPIName(GraphicsAPI api) {
     case GraphicsAPI::Vulkan:
         return "Vulkan";
     case GraphicsAPI::Deko3D:
-        return "Deko3D";
+        return DEKO3D_NAME;
     default:
         return "Invalid";
     }

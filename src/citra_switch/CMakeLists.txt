@@ -62,7 +62,7 @@ add_executable(citra_switch
     updater.h
 )
 
-if (NOT ENABLE_VULKAN)
+if (NOT ENABLE_VULKAN OR OUNCE)
     target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
 endif()
 
@@ -71,7 +71,7 @@ target_link_libraries(citra_switch PRIVATE citra_core citra_common inih oaknut b
 
 if (OUNCE)
     target_sources(citra_switch PRIVATE ounce_libc_compat.cpp usb_storage_stub.cpp)
-    target_link_libraries(citra_switch PRIVATE deko3d kaihen)
+    target_link_libraries(citra_switch PRIVATE deko3d)
 else()
     target_sources(citra_switch PRIVATE
         horizon_exception.cpp
@@ -87,7 +87,7 @@ else()
     target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
 endif()
 
-if (ENABLE_LSFG AND ENABLE_VULKAN)
+if (ENABLE_LSFG_VK)
     target_link_libraries(citra_switch PRIVATE vulkan-headers)
 endif()
 
@@ -123,8 +123,8 @@ if (ENABLE_OPENGL)
         ${SWITCH_EGL} ${SWITCH_GLESV2} ${SWITCH_GLAPI} ${SWITCH_DRM_NOUVEAU})
 endif()
 
-# Vulkan supported provided by the NXVK project
-if (ENABLE_VULKAN)
+# Vulkan supported provided by NXVK on Switch 1 or OunceVK on Switch 2.
+if (ENABLE_VULKAN AND NOT OUNCE)
     target_link_libraries(citra_switch PRIVATE nxvk)
 endif()
 
@@ -211,3 +211,20 @@ nx_create_nro(citra_switch
     ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg"
     ROMFS dekopon_romfs
 )
+
+if (OUNCE)
+    get_filename_component(_deko3d_lib_name "${DEKOPON_DEKO3D_LIBRARY}" NAME)
+    if (_deko3d_lib_name MATCHES "drako3dd")
+        set(_deko3d_debug ON)
+    else()
+        set(_deko3d_debug OFF)
+    endif()
+    add_custom_command(TARGET citra_switch_nro POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -DVERSION=${DEKOPON_VERSION} -DDEKO3D_DEBUG=${_deko3d_debug}
+                -DVULKAN=${ENABLE_VULKAN}
+                -DICON=${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg
+                -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/hpak
+                -P "${CMAKE_SOURCE_DIR}/CMakeModules/HpakPackage.cmake"
+        COMMENT "Writing hpak package metadata"
+        VERBATIM)
+endif()

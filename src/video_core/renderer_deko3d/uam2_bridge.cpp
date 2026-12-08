@@ -90,6 +90,8 @@ void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_l
     options.optimizeSize = true;
     glslang::GlslangToSpv(*program.getIntermediate(lang), spirv, &options);
 
-    return uam2rt_compile_spirv(spirv.data(), spirv.size(), static_cast<Uam2rtStage>(stage),
-                                "main", nullptr, 0, out_size, out_log);
+    void* const dksh =
+        uam2rt_compile_spirv(spirv.data(), spirv.size(), static_cast<Uam2rtStage>(stage), "main",
+                             nullptr, 0, out_size, out_log);
+    return dksh;
 }

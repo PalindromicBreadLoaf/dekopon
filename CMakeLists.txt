@@ -164,8 +164,8 @@ CMAKE_DEPENDENT_OPTION(ENABLE_SOFTWARE_RENDERER "Enables the software renderer" 
 CMAKE_DEPENDENT_OPTION(ENABLE_OPENGL "Enables the OpenGL renderer" ${DEFAULT_ENABLE_OPENGL} "NOT APPLE" OFF)
 # NetBSD doesn't support Vulkan yet, remove this check when it does.
 CMAKE_DEPENDENT_OPTION(ENABLE_VULKAN "Enables the Vulkan renderer" ON "NOT (BSD MATCHES \"NetBSD\")" OFF)
-# Deko3D is only available on Switch
-option(ENABLE_DEKO3D "Enables the Deko3D renderer" OFF)
+# deko3d is only available on Switch
+option(ENABLE_DEKO3D "Enables the deko3d renderer" OFF)
 
 option(ENABLE_DISCORD_RPC "Enables Discord Rich Presence" OFF)
 
@@ -258,9 +258,12 @@ if (DEKOPON)
         set(ENABLE_DEKO3D ON CACHE BOOL "Required on Switch 2" FORCE)
     endif()
 
-    if (ENABLE_DEKO3D)
-        set(ENABLE_VULKAN OFF CACHE BOOL "Superseded by Deko3D" FORCE)
-        set(ENABLE_OPENGL OFF CACHE BOOL "Superseded by Deko3D" FORCE)
+    if (OUNCE)
+        set(ENABLE_VULKAN ON CACHE BOOL "Vulkan via OunceVK" FORCE)
+        set(ENABLE_OPENGL OFF CACHE BOOL "Not available on Switch 2" FORCE)
+    elseif (ENABLE_DEKO3D)
+        set(ENABLE_VULKAN OFF CACHE BOOL "Superseded by deko3d" FORCE)
+        set(ENABLE_OPENGL OFF CACHE BOOL "Superseded by deko3d" FORCE)
     else()
         set(ENABLE_VULKAN ON CACHE BOOL "Vulkan via NXVK" FORCE)
         if (ENABLE_VULKAN)
@@ -275,7 +278,8 @@ if (DEKOPON)
 endif()
 
 # Frame generation borrows Lossless Scaling's interpolation chain.
-CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND NOT OUNCE AND (ENABLE_VULKAN OR ENABLE_DEKO3D)" OFF)
+CMAKE_DEPENDENT_OPTION(ENABLE_LSFG "Enables LSFG frame generation" ON "DEKOPON AND (ENABLE_VULKAN OR ENABLE_DEKO3D)" OFF)
+CMAKE_DEPENDENT_OPTION(ENABLE_LSFG_VK "Enables LSFG frame generation on the Vulkan renderer" ON "ENABLE_LSFG;ENABLE_VULKAN;NOT OUNCE" OFF)
 
 # Pass the following values to C++ land
 if (ENABLE_QT)
@@ -292,6 +296,9 @@ if (ENABLE_SDL2)
 endif()
 if (ENABLE_LSFG)
     add_definitions(-DENABLE_LSFG)
+endif()
+if (ENABLE_LSFG_VK)
+    add_definitions(-DENABLE_LSFG_VK)
 endif()
 if (ENABLE_ZONE_PROFILER)
     message(STATUS "Zone profiler enabled")

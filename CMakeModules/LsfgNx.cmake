@@ -70,7 +70,11 @@ target_include_directories(lsfg_nx SYSTEM PUBLIC
     "${CMAKE_BINARY_DIR}/lsfg-nx/include")
 
 target_link_libraries(lsfg_nx PRIVATE lsfg::spirv_cross)
-find_library(DEKO3D_LIBRARY NAMES deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
-target_link_libraries(lsfg_nx PUBLIC ${DEKO3D_LIBRARY})
+if (OUNCE)
+    target_link_libraries(lsfg_nx PUBLIC deko3d)
+else()
+    find_library(DEKO3D_LIBRARY NAMES deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
+    target_link_libraries(lsfg_nx PUBLIC ${DEKO3D_LIBRARY})
+endif()
 target_compile_options(lsfg_nx PRIVATE -Wno-error)
 set_target_properties(lsfg_nx PROPERTIES CXX_STANDARD 20 CXX_EXTENSIONS OFF)

@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 #include <fmt/format.h>
+#include "common/deko3d_name.h"
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
@@ -32,15 +33,15 @@
 #include "video_core/shader/generator/shader_uniforms.h"
 #include "video_core/texture/texture_decode.h"
 
-MICROPROFILE_DEFINE(Deko3D_PrepareTextureUnits, "Deko3D", "PrepareTextureUnits", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_GetFragmentShader, "Deko3D", "GetFragmentShader", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_GetVertexShader, "Deko3D", "GetVertexShader", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_SetupVertexArray, "Deko3D", "SetupVertexArray", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_UploadUniforms, "Deko3D", "UploadUniforms", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_UpdateTextureDescriptors, "Deko3D", "UpdateTextureDescriptors", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_SyncFixedState, "Deko3D", "SyncFixedState", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_Framebuffer, "Deko3D", "Framebuffer", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_Record, "Deko3D", "Record", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_PrepareTextureUnits, DEKO3D_NAME, "PrepareTextureUnits", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_GetFragmentShader, DEKO3D_NAME, "GetFragmentShader", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_GetVertexShader, DEKO3D_NAME, "GetVertexShader", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_SetupVertexArray, DEKO3D_NAME, "SetupVertexArray", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_UploadUniforms, DEKO3D_NAME, "UploadUniforms", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_UpdateTextureDescriptors, DEKO3D_NAME, "UpdateTextureDescriptors", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_SyncFixedState, DEKO3D_NAME, "SyncFixedState", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Framebuffer, DEKO3D_NAME, "Framebuffer", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Record, DEKO3D_NAME, "Record", MP_RGB(100, 160, 220));
 
 namespace Deko3D {
 
@@ -179,7 +180,7 @@ void RasterizerDeko3D::LoadUberShader() {
     for (std::size_t i = 0; i < specs.size(); ++i) {
         std::FILE* file = std::fopen(specs[i].path, "rb");
         if (file == nullptr) {
-            LOG_ERROR(Render, "deko3d: could not open ubershader {}", specs[i].path);
+            LOG_ERROR(Render, DEKO3D_NAME ": could not open ubershader {}", specs[i].path);
             return;
         }
         std::fseek(file, 0, SEEK_END);
@@ -200,7 +201,8 @@ void RasterizerDeko3D::LoadUberShader() {
     }
 
     DkMemBlockMaker maker;
-    dkMemBlockMakerDefaults(&maker, device, AlignUp(total, DK_MEMBLOCK_ALIGNMENT));
+    dkMemBlockMakerDefaults(&maker, device,
+                            AlignUp(total + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT));
     maker.flags =
         DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Code;
     code_memblock = dkMemBlockCreate(&maker);
@@ -297,7 +299,7 @@ void RasterizerDeko3D::TickFrame() {
 u8* RasterizerDeko3D::MapStream(StreamBuffer& buf, u32 bytes, u32 alignment, u32& out_offset,
                                 bool* out_wrapped) {
     if (bytes > buf.size) {
-        LOG_ERROR(Render, "deko3d: stream map of {} bytes exceeds buffer size {}", bytes,
+        LOG_ERROR(Render, DEKO3D_NAME ": stream map of {} bytes exceeds buffer size {}", bytes,
                   buf.size);
         out_offset = 0;
         return nullptr;
@@ -759,8 +761,11 @@ void RasterizerDeko3D::SyncAndUploadLUTs() {
 
 bool RasterizerDeko3D::UploadShaderCode(const std::vector<u8>& dksh, DkShader& out) {
     const u32 size = AlignUp(static_cast<u32>(dksh.size()), DK_SHADER_CODE_ALIGNMENT);
-    if (shader_code_block == nullptr || shader_code_head + size > shader_code_capacity) {
-        const u32 capacity = std::max(ShaderCodeBlockSize, AlignUp(size, DK_MEMBLOCK_ALIGNMENT));
+    if (shader_code_block == nullptr ||
+        shader_code_head + size + DK_SHADER_CODE_UNUSABLE_SIZE > shader_code_capacity) {
+        const u32 capacity = std::max(
+            ShaderCodeBlockSize,
+            AlignUp(size + DK_SHADER_CODE_UNUSABLE_SIZE, DK_MEMBLOCK_ALIGNMENT));
         DkMemBlockMaker maker;
         dkMemBlockMakerDefaults(&maker, device, capacity);
         maker.flags =
@@ -822,7 +827,7 @@ void RasterizerDeko3D::LoadDiskCache(u64 program_id, const std::atomic_bool& sto
             ++loaded;
         }
     }
-    LOG_INFO(Render, "deko3d: loaded {} of {} cached shaders for {:016X}", loaded,
+    LOG_INFO(Render, DEKO3D_NAME ": loaded {} of {} cached shaders for {:016X}", loaded,
              entries.size(), program_id);
     if (callback) {
         callback(VideoCore::LoadCallbackStage::Complete, 0, 0, "");

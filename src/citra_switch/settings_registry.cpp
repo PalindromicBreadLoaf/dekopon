@@ -10,6 +10,7 @@
 #include <sstream>
 #include <type_traits>
 
+#include "common/deko3d_name.h"
 #include "audio_core/dsp_interface.h"
 #include "citra_switch/config.h"
 #include "citra_switch/input.h"
@@ -18,6 +19,7 @@
 #include "citra_switch/settings_menu.h"
 #include "citra_switch/settings_registry.h"
 #include "citra_switch/updater.h"
+#include "common/horizon_clocks.h"
 #include "common/settings.h"
 #include "core/core.h"
 #include "core/core_timing.h"
@@ -75,8 +77,10 @@ constexpr std::array<const char*, 8> kOverlayPositionNames{
     "Top right",   "Middle right", "Bottom right", "Top left",
     "Middle left", "Bottom left",  "Top centre",   "Bottom centre"};
 
+#ifndef __SWITCH2__
 constexpr std::array<const char*, NumClockProfiles> kClockProfileNames{
     "Stock (RAM 1331 MHz)", "RAM 1600 MHz", "RAM 1600 MHz + GPU 460 MHz", "Don't change"};
+#endif
 constexpr std::array<const char*, 2> kUpdateChannelNames{"Stable", "Prerelease"};
 
 constexpr std::array kGraphicsApis{
@@ -103,7 +107,7 @@ const char* GraphicsApiName(Settings::GraphicsAPI api) {
     case Settings::GraphicsAPI::Vulkan:
         return "Vulkan";
     case Settings::GraphicsAPI::Deko3D:
-        return "deko3D";
+        return DEKO3D_NAME;
     default:
         return "Unknown";
     }
@@ -320,6 +324,74 @@ SettingEntry LocalNumber(const char* id, const Meta& meta, std::function<int()> 
     return entry;
 }
 
+#ifdef __SWITCH2__
+// In kHz so rates like 1331.2 MHz survive.
+SettingEntry ClockEntry(const char* id, const Meta& meta, Common::Horizon::Clocks::Domain domain) {
+    namespace Clocks = Common::Horizon::Clocks;
+
+    const auto get = [domain] { return static_cast<int>(Clocks::GetOverride(domain) / 1000); };
+    const auto set = [domain](int khz) {
+        Clocks::SetOverride(domain, static_cast<std::uint32_t>(std::max(khz, 0)) * 1000);
+    };
+
+    SettingEntry entry = Base(meta);
+    entry.value = [domain, get] {
+        char text[48];
+        const int khz = get();
+        if (khz == 0) {
+            std::snprintf(text, sizeof(text), "Stock (%.1f MHz)",
+                          static_cast<double>(Clocks::GetStockRate(domain)) / 1e6);
+        } else {
+            std::snprintf(text, sizeof(text), "%.1f MHz", khz / 1000.0);
+        }
+        return std::string{text};
+    };
+    const auto choices = [domain] {
+        std::vector<int> khz_choices{0};
+        for (const std::uint32_t hz : Clocks::GetRates(domain)) {
+            if (domain != Clocks::Domain::Cpu || hz >= Clocks::MinCpuOverrideHz) {
+                khz_choices.push_back(static_cast<int>(hz / 1000));
+            }
+        }
+        return khz_choices;
+    };
+    const auto nearest_index = [get, choices] {
+        const std::vector<int> khz_choices = choices();
+        const auto nearest = std::ranges::min_element(
+            khz_choices, {}, [current = get()](int khz) { return std::abs(khz - current); });
+        return static_cast<int>(nearest - khz_choices.begin());
+    };
+    entry.step = [set, choices, nearest_index](int dir) {
+        const std::vector<int> khz_choices = choices();
+        set(khz_choices[static_cast<std::size_t>(
+            std::clamp(nearest_index() + dir, 0, static_cast<int>(khz_choices.size()) - 1))]);
+    };
+    entry.options = [domain, choices] {
+        std::vector<std::string> labels;
+        char text[48];
+        for (const int khz : choices()) {
+            if (khz == 0) {
+                std::snprintf(text, sizeof(text), "Stock (%.1f MHz)",
+                              static_cast<double>(Clocks::GetStockRate(domain)) / 1e6);
+            } else {
+                std::snprintf(text, sizeof(text), "%.1f MHz", khz / 1000.0);
+            }
+            labels.emplace_back(text);
+        }
+        return labels;
+    };
+    entry.selected_option = nearest_index;
+    entry.choose_option = [set, choices](int index) {
+        const std::vector<int> khz_choices = choices();
+        if (index >= 0 && index < static_cast<int>(khz_choices.size())) {
+            set(khz_choices[static_cast<std::size_t>(index)]);
+        }
+    };
+    PersistLocal<int>(entry, id, get, set, 0);
+    return entry;
+}
+#endif
+
 template <std::size_t N>
 SettingEntry LocalChoice(const char* id, const Meta& meta, std::function<int()> get,
                          std::function<void(int)> set, int fallback,
@@ -445,6 +517,12 @@ SettingEntry FrameLimitEntry() {
     return entry;
 }
 
+#ifdef __SWITCH2__
+constexpr int MaxResolutionFactor = 10;
+#else
+constexpr int MaxResolutionFactor = 4;
+#endif
+
 SettingEntry ResolutionEntry() {
     auto& setting = Settings::values.resolution_factor;
     SettingEntry entry = Base({"Internal Resolution",
@@ -461,7 +539,7 @@ SettingEntry ResolutionEntry() {
         }
     };
     entry.step = [&setting](int dir) {
-        setting = static_cast<u32>(std::clamp(static_cast<int>(setting.GetValue()) + dir, 0, 4));
+        setting = static_cast<u32>(std::clamp(static_cast<int>(setting.GetValue()) + dir, 0, MaxResolutionFactor));
     };
     Persist(entry, setting);
     return entry;
@@ -768,6 +846,18 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
     t.Ini("Core");
     t << CpuClockEntry();
     t.Ini("Switch");
+#ifdef __SWITCH2__
+    namespace Clocks = Common::Horizon::Clocks;
+    t << ClockEntry("cpu_clock_override",
+                    {"CPU Clock", "Overrides the CPU clock.", EntryFlag::None, QuickSection::System},
+                    Clocks::Domain::Cpu);
+    t << ClockEntry("gpu_clock_override",
+                    {"GPU Clock", "Overrides the GPU clock.", EntryFlag::None, QuickSection::System},
+                    Clocks::Domain::Gpu);
+    t << ClockEntry("memory_clock_override",
+                    {"Memory Clock", "Overrides the memory clock.", EntryFlag::None, QuickSection::System},
+                    Clocks::Domain::Memory);
+#else
     t << LocalChoice(
         "handheld_clock_profile",
         {"Handheld Clock Profile",
@@ -775,6 +865,7 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
         [] { return static_cast<int>(GetClockProfile()); },
         [](int value) { SetClockProfile(static_cast<ClockProfile>(value)); },
         static_cast<int>(ClockProfile::Unchanged), kClockProfileNames);
+#endif
 
     t.Group("On-Screen");
     t.Ini("Renderer");
@@ -788,10 +879,10 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
 
     t.Group("Quick Menu");
     t.Ini("Switch");
-    t << LocalBool("pause_in_quick_menu",
+    t << LocalBool("pause_in_menu",
                    {"Pause In Quick Menu", "Freezes the game while the in-game menu is open.",
                     EntryFlag::None, QuickSection::System},
-                   IsPauseInQuickMenu, SetPauseInQuickMenu, false);
+                   IsPauseInQuickMenu, SetPauseInQuickMenu, true);
 
     t.Group("Library");
     t << LocalBool("download_covers",
@@ -879,9 +970,11 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
                  "Ceiling on frames presented per rendered frame.", EntryFlag::None,
                  QuickSection::Graphics},
                 v.frame_generation_multiplier, 2, 4, 1, "x");
+#ifndef __SWITCH2__
     t << Toggle({"Frame Gen Above 60 Hz",
                  "Lets frame generation exceed 60 fps. Only useful on an overclocked display."},
                 v.frame_generation_high_refresh);
+#endif
     t << Toggle({"Frame Gen Performance Mode",
                  "Trades interpolation quality for a cheaper chain."},
                 v.frame_generation_performance_mode);

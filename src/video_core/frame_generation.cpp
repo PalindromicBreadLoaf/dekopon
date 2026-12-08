@@ -34,6 +34,7 @@ u32 window_frames{};
 u32 window_vblanks{};
 bool classified{};
 u32 active_multiplier{};
+std::atomic<double> display_refresh_hz{};
 
 u32 FitMultiplier(double ratio, double cap, u32 ceiling, u32 current) {
     for (u32 multiplier = ceiling; multiplier >= 2; --multiplier) {
@@ -74,6 +75,10 @@ void CountGuestVBlank() {
     guest_vblanks.fetch_add(1, std::memory_order_relaxed);
 }
 
+void SetDisplayRefreshHz(double hz) {
+    display_refresh_hz.store(hz, std::memory_order_relaxed);
+}
+
 FrameGenerationDecision UpdateFrameGenerationGate() {
     const u32 frames = guest_frames.load(std::memory_order_relaxed);
     const u32 vblanks = guest_vblanks.load(std::memory_order_relaxed);
@@ -88,9 +93,12 @@ FrameGenerationDecision UpdateFrameGenerationGate() {
 
     const u32 elapsed = vblanks - window_vblanks;
     if (elapsed >= kWindowVBlanks) {
-        const double cap = Settings::values.frame_generation_high_refresh.GetValue()
-                               ? kHighRefreshPresentCapHz
-                               : kPresentCapHz;
+        double cap = display_refresh_hz.load(std::memory_order_relaxed);
+        if (cap <= 0.0) {
+            cap = Settings::values.frame_generation_high_refresh.GetValue()
+                      ? kHighRefreshPresentCapHz
+                      : kPresentCapHz;
+        }
         const double ratio = static_cast<double>(frames - window_frames) / elapsed;
         active_multiplier =
             FitMultiplier(ratio, cap, Settings::values.frame_generation_multiplier.GetValue(),

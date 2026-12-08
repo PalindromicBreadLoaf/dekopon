@@ -5,6 +5,7 @@
 #include <cstring>
 #include <string>
 #include <fmt/format.h>
+#include "common/deko3d_name.h"
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/scm_rev.h"
@@ -83,7 +84,7 @@ std::vector<ShaderDiskCache::Entry> ShaderDiskCache::Open(u64 program_id) {
 
     const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::ShaderDir) + "deko3d/";
     if (!FileUtil::CreateFullPath(dir)) {
-        LOG_ERROR(Render, "deko3d: could not create shader cache directory {}", dir);
+        LOG_ERROR(Render, DEKO3D_NAME ": could not create shader cache directory {}", dir);
         return {};
     }
     const std::string path = fmt::format("{}{:016x}.bin", dir, program_id);
@@ -100,7 +101,7 @@ std::vector<ShaderDiskCache::Entry> ShaderDiskCache::Open(u64 program_id) {
             entries = ReadEntries(existing, torn);
             rewrite = torn;
         } else {
-            LOG_INFO(Render, "deko3d: discarding shader cache from another shader generator");
+            LOG_INFO(Render, DEKO3D_NAME ": discarding shader cache from another shader generator");
         }
         std::fclose(existing);
     }
@@ -112,7 +113,7 @@ std::vector<ShaderDiskCache::Entry> ShaderDiskCache::Open(u64 program_id) {
             ok = ok && WriteRecord(file, entry.stage, entry.hash, entry.dksh);
         }
         if (!ok) {
-            LOG_ERROR(Render, "deko3d: could not write shader cache {}", path);
+            LOG_ERROR(Render, DEKO3D_NAME ": could not write shader cache {}", path);
             Close();
             return entries;
         }
@@ -120,7 +121,7 @@ std::vector<ShaderDiskCache::Entry> ShaderDiskCache::Open(u64 program_id) {
     } else {
         file = std::fopen(path.c_str(), "ab");
         if (file == nullptr) {
-            LOG_ERROR(Render, "deko3d: could not open shader cache {}", path);
+            LOG_ERROR(Render, DEKO3D_NAME ": could not open shader cache {}", path);
         }
     }
     return entries;
@@ -131,7 +132,7 @@ void ShaderDiskCache::Append(Stage stage, u64 hash, std::span<const u8> dksh) {
         return;
     }
     if (!WriteRecord(file, stage, hash, dksh)) {
-        LOG_ERROR(Render, "deko3d: shader cache write failed, disabling it");
+        LOG_ERROR(Render, DEKO3D_NAME ": shader cache write failed, disabling it");
         Close();
         return;
     }

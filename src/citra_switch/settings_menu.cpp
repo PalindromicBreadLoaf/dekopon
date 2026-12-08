@@ -343,6 +343,9 @@ std::vector<SettingsRow> RowsFor(const std::vector<const SettingEntry*>& entries
         row.step = entry->step;
         row.modal = entry->modal;
         row.boolean = entry->boolean;
+        row.options = entry->options;
+        row.selected_option = entry->selected_option;
+        row.choose_option = entry->choose_option;
         row.description = entry->description != nullptr ? entry->description : "";
         row.needs_restart = (entry->flags & EntryFlag::Restart) != 0;
         if (per_game) {

@@ -20,6 +20,7 @@
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/shell/shell.h"
 #include "citra_switch/usb_storage.h"
+#include "common/horizon_clocks.h"
 #include "common/horizon_profiling.h"
 #include "common/horizon_thread.h"
 
@@ -228,6 +229,9 @@ void RunGame(PadState& pad, const std::string& rom) {
         u64 chord_replay_buttons = 0;
         u64 chord_replay_tick = 0;
         while (appletMainLoop()) {
+#ifdef __SWITCH2__
+            Common::Horizon::Clocks::Maintain();
+#endif
             // Blocks
             SwitchFrontend::PumpKeyboard();
 
@@ -430,6 +434,11 @@ int main(int argc, char* argv[]) {
     }
 
     PadState pad;
+#ifdef __SWITCH2__
+    if (R_FAILED(hidSetTouchScreenOutputRanges(1920, 1080))) {
+        std::printf("Warning: could not set the touch screen range.\n");
+    }
+#endif
     hidInitializeTouchScreen();
 
     SwitchFrontend::InitializeInput();

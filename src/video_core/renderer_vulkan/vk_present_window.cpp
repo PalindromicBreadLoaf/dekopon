@@ -127,7 +127,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     };
     command_pool = device.createCommandPool(pool_info);
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     constexpr u32 buffers_per_frame = 1 + kMaxGeneratedFrames;
 #else
     constexpr u32 buffers_per_frame = 1;
@@ -144,14 +144,14 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
     for (u32 i = 0; i < num_images; i++) {
         Frame& frame = swap_chain[i];
         frame.cmdbuf = command_buffers[i * buffers_per_frame];
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
         for (u32 j = 0; j < kMaxGeneratedFrames; j++) {
             frame.generated_cmdbufs[j] = command_buffers[i * buffers_per_frame + 1 + j];
         }
 #endif
         frame.render_ready = device.createSemaphore({});
         frame.present_done = device.createFence({.flags = vk::FenceCreateFlagBits::eSignaled});
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
         CreateOverlayBuffer(frame);
 #endif
         free_queue.push(&frame);
@@ -167,7 +167,7 @@ PresentWindow::PresentWindow(Frontend::EmuWindow& emu_window_, const Instance& i
         }
     }
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     overlay_renderpass = CreateOverlayRenderpass();
     RecreateOverlayTargets();
 #endif
@@ -199,7 +199,7 @@ PresentWindow::~PresentWindow() {
     }
     device.destroyCommandPool(command_pool);
     device.destroyRenderPass(present_renderpass);
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     for (auto framebuffer : overlay_framebuffers) {
         device.destroyFramebuffer(framebuffer);
     }
@@ -214,7 +214,7 @@ PresentWindow::~PresentWindow() {
         device.destroySemaphore(frame.render_ready);
         device.destroyFence(frame.present_done);
         vmaDestroyImage(instance.GetAllocator(), frame.image, frame.allocation);
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
         if (frame.overlay_buffer) {
             vmaDestroyBuffer(instance.GetAllocator(), frame.overlay_buffer,
                              frame.overlay_allocation);
@@ -334,7 +334,7 @@ Frame* PresentWindow::GetRenderFrame() {
     return frame;
 }
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
 void PresentWindow::CreateOverlayBuffer(Frame& frame) {
     const VkBufferCreateInfo buffer_info{
         .sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
@@ -473,7 +473,7 @@ VideoCore::FrameGenerationDecision PresentWindow::ClassifyFrameGeneration() {
 
 void PresentWindow::Present(Frame* frame) {
     bool generating = false;
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     generating = frame->frame_gen.state == VideoCore::FrameGenerationState::Active;
 #endif
 
@@ -575,7 +575,7 @@ void PresentWindow::NotifySurfaceChanged() {
 #endif
 }
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
 void PresentWindow::ResetFrameGeneration() {
     if (!lsfg_bridge) {
         return;
@@ -743,7 +743,7 @@ void PresentWindow::RecreateSwapchain(u32 width, u32 height) {
     }
 #endif
     swapchain.Create(width, height, surface, low_refresh_rate);
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     RecreateOverlayTargets();
 #endif
 }
@@ -881,7 +881,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     }
 #endif
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     UpdateFrameGeneration(frame);
     if (frame->frame_gen.state == VideoCore::FrameGenerationState::Active &&
         CopyToSwapchainGenerated(frame)) {
@@ -892,7 +892,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
     AcquireSwapchainImage(frame->present_width, frame->present_height);
 
     bool overlays = false;
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     overlays = frame->overlays_deferred && overlay_recorder != nullptr && frame->overlay_buffer;
 #endif
 
@@ -910,7 +910,7 @@ void PresentWindow::CopyToSwapchain(Frame* frame) {
                               .stage = vk::PipelineStageFlagBits::eColorAttachmentOutput,
                           },
                           swapchain.Image(), overlays);
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     if (overlays) {
         RecordOverlayPass(cmdbuf, frame);
     }

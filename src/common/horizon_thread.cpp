@@ -65,12 +65,29 @@ bool PinCurrentThreadAffinity(std::int32_t preferred_core, std::uint64_t affinit
     return R_SUCCEEDED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, preferred_core, mask));
 }
 
+std::vector<std::uint32_t> SupportCores() {
+#ifdef __SWITCH2__
+    return {CoreSupportA, CoreSupportB, CoreFrontend};
+#else
+    return {CoreFrontend};
+#endif
+}
+
 bool PinAsyncGpuThread() {
+#ifdef __SWITCH2__
+    return PinCurrentThreadPreferred({CoreGpu, CoreFrontend});
+#else
     return PinCurrentThread(CoreFrontend);
+#endif
 }
 
 bool PinGraphicsSupportThread() {
+#ifdef __SWITCH2__
+    return PinCurrentThreadAffinity(CoreSupportA, (1ULL << CoreSupportA) | (1ULL << CoreSupportB) |
+                                                      (1ULL << CoreFrontend));
+#else
     return PinCurrentThread(CoreFrontend);
+#endif
 }
 
 std::int32_t GetCurrentThreadCore() {
@@ -102,6 +119,10 @@ bool PinCurrentThreadPreferred(std::initializer_list<std::uint32_t>) {
 
 bool PinCurrentThreadAffinity(std::int32_t, std::uint64_t) {
     return false;
+}
+
+std::vector<std::uint32_t> SupportCores() {
+    return {};
 }
 
 bool PinAsyncGpuThread() {

@@ -26,7 +26,11 @@ std::uint64_t GetHorizonMemoryTotal() {
 }
 
 std::uint64_t GetHorizonHeapInUse() {
+#ifdef __SWITCH2__
+    return 0;
+#else
     return mallinfo().uordblks;
+#endif
 }
 
 #else

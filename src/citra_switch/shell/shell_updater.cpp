@@ -210,12 +210,17 @@ public:
     void SetSections(std::vector<InfoSection> sections) {
         box->clearViews();
         for (const InfoSection& section : sections) {
+            const bool first_section = box->getChildren().empty();
             AddHeader(box, section.heading);
+            if (!first_section) {
+                box->getChildren().back()->setMarginTop(44);
+            }
             for (const std::string& paragraph : section.paragraphs) {
                 auto* label = new brls::Label();
                 label->setText(paragraph);
                 label->setFontSize(18);
-                label->setMargins(0, 16, 10, 16);
+                label->setLineHeight(1.5f);
+                label->setMargins(0, 16, 18, 16);
                 box->addView(label);
             }
         }

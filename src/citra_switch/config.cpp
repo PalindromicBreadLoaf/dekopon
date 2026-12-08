@@ -15,6 +15,7 @@
 #include <oaknut/horizon_jit.h>
 #include "common/file_util.h"
 #include "common/horizon_boost.h"
+#include "common/horizon_clocks.h"
 #include "common/logging/backend.h"
 #include "common/logging/filter.h"
 #include "common/logging/log.h"
@@ -378,6 +379,11 @@ int Bootstrap() {
     // "image" is the factory name ApplyCameraSettings writes into the camera slots.
     Camera::RegisterFactory("image", std::make_unique<Camera::StillImage::Factory>());
 
+#ifdef __SWITCH2__
+    Common::Horizon::Clocks::CaptureStockClocks(
+        FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir) + "stock_clocks.txt");
+#endif
+
     s_config = std::make_unique<Config>();
 
     // Apply the log filter the config just loaded.
@@ -478,6 +484,7 @@ void SetClockProfile(ClockProfile profile) {
 }
 
 void ApplyClockProfile() {
+#ifndef __SWITCH2__
     switch (s_clock_profile) {
     case ClockProfile::Stock: // CPU 1020, GPU 307, RAM 1331
         Common::Horizon::ApplyPerformanceConfiguration(0x00020003);
@@ -492,6 +499,7 @@ void ApplyClockProfile() {
         Common::Horizon::RestorePerformanceConfiguration();
         break;
     }
+#endif
 }
 
 UpdateChannel GetUpdateChannel() {
@@ -746,6 +754,9 @@ void ResetSettings(SettingsPreset preset) {
 
 void Shutdown() {
     Common::Horizon::RestorePerformanceConfiguration();
+#ifdef __SWITCH2__
+    Common::Horizon::Clocks::Shutdown();
+#endif
     s_config.reset();
     Common::Log::Stop();
 }

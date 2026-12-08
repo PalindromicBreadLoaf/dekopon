@@ -156,7 +156,7 @@ RendererVulkan::RendererVulkan(Core::System& system, Pica::PicaCore& pica_,
         secondary_present_window_ptr = std::make_unique<PresentWindow>(
             *secondary_window, instance, scheduler, IsLowRefreshRate());
     }
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     main_present_window.SetOverlayRecorder(this);
 #endif
 }
@@ -165,7 +165,7 @@ RendererVulkan::~RendererVulkan() {
     vk::Device device = instance.GetDevice();
     scheduler.Finish();
     main_present_window.WaitPresent();
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     main_present_window.SetOverlayRecorder(nullptr);
 #endif
     device.waitIdle();
@@ -307,7 +307,7 @@ void RendererVulkan::PrepareDraw(Frame* frame, const Layout::FramebufferLayout& 
 void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::FramebufferLayout& layout,
                                     bool flipped) {
     const bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue()
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
                                  || Settings::values.use_frame_generation.GetValue()
 #endif
         ;
@@ -315,7 +315,7 @@ void RendererVulkan::RenderToWindow(PresentWindow& window, const Layout::Framebu
         Frame* frame = window.GetRenderFrame();
 
         Layout::FramebufferLayout compose_layout = layout;
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
         frame->overlays_deferred = false;
         if (&window == &main_present_window) {
             frame->frame_gen = window.ClassifyFrameGeneration();
@@ -1448,7 +1448,7 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
     // Build overlay geometry before the present render pass opens otherwise a flush
     // can happen mid build causing a crash.
     renderpass_cache.EndRendering();
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     frame->overlay_offset = 0;
 #endif
     OverlayDraw fps_overlay = PrepareFpsOverlay(overlay_layout, frame);
@@ -1494,7 +1494,7 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
 
     DrawCursor(layout);
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     if (frame->overlays_deferred) {
         frame->overlays[0] = std::move(fps_overlay);
         frame->overlays[1] = std::move(shader_notice);
@@ -1643,7 +1643,7 @@ bool RendererVulkan::UploadOverlayVertices(Frame* frame, const std::vector<float
         return false;
     }
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     if (frame->overlays_deferred) {
         const u64 offset = Common::AlignUp(frame->overlay_offset, 16);
         if (!frame->overlay_data || offset + size > kOverlayBufferSize) {
@@ -1663,7 +1663,7 @@ bool RendererVulkan::UploadOverlayVertices(Frame* frame, const std::vector<float
     return true;
 }
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
 void RendererVulkan::RecordOverlays(vk::CommandBuffer cmdbuf, vk::Buffer vertex_buffer,
                                     std::span<const OverlayDraw> overlays) {
     bool bound = false;

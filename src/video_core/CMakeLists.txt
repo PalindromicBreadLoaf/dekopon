@@ -220,7 +220,7 @@ if (ENABLE_VULKAN)
         shader/generator/spv_fs_shader_gen.h
     )
     target_link_libraries(video_core PRIVATE vulkan-headers vma sirit SPIRV glslang)
-    if (ENABLE_LSFG)
+    if (ENABLE_LSFG_VK)
         target_sources(video_core PRIVATE
             renderer_vulkan/vk_lsfg.cpp
             renderer_vulkan/vk_lsfg.h

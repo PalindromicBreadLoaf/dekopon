@@ -13,7 +13,12 @@ struct DisplayDimensions {
     std::uint32_t height;
 };
 
-/// Docked yields 1080p, handheld yields 720p.
-[[nodiscard]] DisplayDimensions QueryDisplayDimensions();
+/// The swapchain size for the current operation mode.
+[[nodiscard]] DisplayDimensions QueryDisplayDimensions(bool high_refresh);
+
+/// Switch 2 only. Asks for the 120 Hz mode.
+bool SetHighRefreshRequested(bool requested, bool vsync);
+
+[[nodiscard]] double QueryPresentRateHz();
 
 } // namespace Deko3D

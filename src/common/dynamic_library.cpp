@@ -5,7 +5,7 @@
 #include <fmt/format.h>
 #if defined(_WIN32)
 #include <windows.h>
-#elif defined(__SWITCH__)
+#elif defined(__SWITCH__) && !defined(__SWITCH2__)
 // Horizon has no dlopen nor has a need for it  :>)
 #else
 #include <dlfcn.h>
@@ -27,7 +27,7 @@ DynamicLibrary::~DynamicLibrary() {
     if (handle) {
 #if defined(_WIN32)
         FreeLibrary(reinterpret_cast<HMODULE>(handle));
-#elif defined(__SWITCH__)
+#elif defined(__SWITCH__) && !defined(__SWITCH2__)
 #else
         dlclose(handle);
 #endif // defined(_WIN32)
@@ -50,7 +50,7 @@ bool DynamicLibrary::Load(std::string_view filename) {
         load_error = message;
         return false;
     }
-#elif defined(__SWITCH__)
+#elif defined(__SWITCH__) && !defined(__SWITCH2__)
     (void)filename;
     load_error = "Dynamic library loading is not supported";
     return false;
@@ -67,7 +67,7 @@ bool DynamicLibrary::Load(std::string_view filename) {
 void* DynamicLibrary::GetRawSymbol(std::string_view name) const {
 #if defined(_WIN32)
     return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(handle), name.data()));
-#elif defined(__SWITCH__)
+#elif defined(__SWITCH__) && !defined(__SWITCH2__)
     (void)name;
     return nullptr;
 #else

@@ -98,6 +98,9 @@ struct SettingEntry {
     std::function<std::string()> value;
     std::function<void(int dir)> step;
     std::function<bool()> boolean;
+    std::function<std::vector<std::string>()> options;
+    std::function<int()> selected_option;
+    std::function<void(int)> choose_option;
     SettingsModal modal{SettingsModal::None};
     std::function<bool()> quick_visible;
 

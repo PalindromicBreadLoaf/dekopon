@@ -197,7 +197,7 @@ public:
         return tuple;
     }
 
-    /// Returns the Deko3d image.
+    /// Returns the deko3d image.
     [[nodiscard]] DkImage* Image(bool scaled = true) const noexcept {
         return (scaled && scaled_image) ? scaled_image.get() : image.get();
     }
@@ -220,7 +220,6 @@ public:
                   const VideoCore::StagingData& staging);
 
     /// Scales up the surface to match the new resolution scale.
-    /// Deko3D has no MSAA path; the sample count is ignored.
     void ScaleUp(u32 new_scale, u8 new_sample_count);
 
     /// Returns the bpp of the internal surface format.

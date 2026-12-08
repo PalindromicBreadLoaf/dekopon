@@ -21,8 +21,8 @@
 
 namespace {
 
-constexpr int kSwitchScreenWidth = static_cast<int>(Common::Horizon::HandheldWidth);
-constexpr int kSwitchScreenHeight = static_cast<int>(Common::Horizon::HandheldHeight);
+constexpr int kSwitchScreenWidth = 1280;
+constexpr int kSwitchScreenHeight = 720;
 
 constexpr std::uint64_t PackSize(unsigned width, unsigned height) {
     return (std::uint64_t{width} << 32) | height;
@@ -110,10 +110,11 @@ EmuWindow_Switch::EmuWindow_Switch(void* native_window, bool use_egl, bool is_se
 #endif
     {
         const bool docked = SwitchFrontend::DisplayFollowsDockState() && Common::Horizon::IsDocked();
-        window_width = static_cast<int>(docked ? Common::Horizon::DockedWidth
-                                               : Common::Horizon::HandheldWidth);
-        window_height = static_cast<int>(docked ? Common::Horizon::DockedHeight
-                                                : Common::Horizon::HandheldHeight);
+        const Common::Horizon::OutputSize size =
+            SwitchFrontend::DisplayFollowsDockState() ? Common::Horizon::GetOutputSize()
+                                                      : Common::Horizon::OutputSize{1280, 720};
+        window_width = static_cast<int>(size.width);
+        window_height = static_cast<int>(size.height);
         Common::Horizon::SetNativeWindowSize(native_window, window_width, window_height);
         window_info.type = Frontend::WindowSystemType::Switch;
         LOG_INFO(Frontend, "EmuWindow provided via Vulkan: {}x{} ({})", window_width, window_height,
@@ -297,7 +298,8 @@ void EmuWindow_Switch::PresentClear() {
 
 namespace {
 std::unique_ptr<EmuWindow_Switch> s_window;
-int s_requested_docked = -1;
+std::uint64_t s_requested_output = 0;
+void* s_released_on_destroy = nullptr;
 } // namespace
 
 EmuWindow_Switch* GetEmuWindow() {
@@ -318,13 +320,20 @@ bool CreateWindow(void* native_window) {
 #else
     const bool use_egl = false;
 #endif
+#ifdef __SWITCH2__
+    s_released_on_destroy = nullptr;
+    if (Settings::GetWorkingGraphicsAPI() == Settings::GraphicsAPI::Vulkan) {
+        Common::Horizon::ReleaseDisplayLayer(native_window);
+        s_released_on_destroy = native_window;
+    }
+#endif
     s_window = std::make_unique<EmuWindow_Switch>(native_window, use_egl);
     if (!s_window->IsValid()) {
         LOG_CRITICAL(Frontend, "Failed to bring up EmuWindow");
         s_window.reset();
         return false;
     }
-    s_requested_docked = -1;
+    s_requested_output = 0;
     return true;
 }
 
@@ -332,14 +341,14 @@ void UpdateDisplayMode() {
     if (!s_window || !DisplayFollowsDockState()) {
         return;
     }
-    const int docked = Common::Horizon::IsDocked() ? 1 : 0;
-    if (docked == s_requested_docked) {
+    const Common::Horizon::OutputSize size = Common::Horizon::GetOutputSize();
+    const std::uint64_t packed = (static_cast<std::uint64_t>(size.width) << 32) | size.height;
+    if (packed == s_requested_output) {
         return;
     }
-    s_window->RequestSize(docked ? Common::Horizon::DockedWidth : Common::Horizon::HandheldWidth,
-                          docked ? Common::Horizon::DockedHeight : Common::Horizon::HandheldHeight);
+    s_window->RequestSize(size.width, size.height);
     if (RequestLayoutUpdate()) {
-        s_requested_docked = docked;
+        s_requested_output = packed;
     }
 }
 
@@ -351,6 +360,10 @@ void ClearFrame() {
 
 void DestroyWindow() {
     s_window.reset();
+    if (s_released_on_destroy != nullptr) {
+        Common::Horizon::ReleaseDisplayLayer(s_released_on_destroy);
+        s_released_on_destroy = nullptr;
+    }
 }
 
 } // namespace SwitchFrontend

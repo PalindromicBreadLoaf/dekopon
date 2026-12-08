@@ -27,7 +27,7 @@
 #include "core/frontend/emu_window.h"
 #include "video_core/renderer_vulkan/vk_platform.h"
 
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
 #include <cstdlib>
 // NXVK is statically linked and exposes a single ICD entrypoint.
 extern "C" PFN_vkVoidFunction vk_icdGetInstanceProcAddr(VkInstance instance, const char* pName);
@@ -106,7 +106,13 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL DebugReportCallback(vk::DebugReportFlagsEX
 
 std::shared_ptr<Common::DynamicLibrary> OpenLibrary(
     [[maybe_unused]] Frontend::GraphicsContext* context) {
-#ifdef __SWITCH__
+#if defined(__SWITCH2__)
+    auto library = std::make_shared<Common::DynamicLibrary>();
+    if (!library->Load("libouncevk.so.1")) {
+        LOG_CRITICAL(Render_Vulkan, "Could not open libouncevk.so.1: {}", library->GetLoadError());
+    }
+    return library;
+#elif defined(__SWITCH__)
     return std::make_shared<Common::DynamicLibrary>();
 #else
 #ifdef ANDROID
@@ -316,7 +322,7 @@ vk::InstanceCreateFlags GetInstanceFlags() {
 vk::UniqueInstance CreateInstance(const Common::DynamicLibrary& library,
                                   Frontend::WindowSystemType window_type, bool enable_validation,
                                   bool dump_command_buffers) {
-#ifdef __SWITCH__
+#if defined(__SWITCH__) && !defined(__SWITCH2__)
     // NVK gates device creation behind this var.
     setenv("NVK_I_WANT_A_BROKEN_VULKAN_DRIVER", "1", 1);
     setenv("MESA_SHADER_CACHE_DISABLE", "false", 1);

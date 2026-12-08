@@ -546,7 +546,7 @@ std::vector<FileUtil::FSTEntry> CustomTexManager::GetTextures(u64 title_id) {
 void CustomTexManager::CreateWorkers() {
     const std::size_t num_workers = std::max(std::thread::hardware_concurrency(), 2U) >> 1;
     workers.reset(
-        new Common::ThreadWorker{num_workers, "Custom textures", {}, {Common::Horizon::CoreFrontend}});
+        new Common::ThreadWorker{num_workers, "Custom textures", {}, Common::Horizon::SupportCores()});
 }
 
 void CustomTexManager::ComputeMemoryBudget() {

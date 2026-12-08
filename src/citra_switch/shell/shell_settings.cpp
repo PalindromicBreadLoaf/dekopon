@@ -378,7 +378,7 @@ private:
             return;
         }
         setDetailText(value);
-        setDetailTextColor(ThemeColour(overridden ? "brls/accent" : "brls/text_disabled"));
+        setDetailTextColor(ThemeColour(overridden ? "brls/accent" : "brls/list/listItem_value_color"));
         shown = value;
         shown_overridden = overridden;
     }
@@ -401,11 +401,30 @@ private:
             OpenSettingsModal(row.modal);
             return;
         }
+        if (row.options && row.choose_option) {
+            OpenOptionPicker();
+            return;
+        }
         if (!row.step) {
             return;
         }
         Edit(row, row.boolean && row.boolean() ? -1 : +1);
         UpdateFooter();
+    }
+
+    void OpenOptionPicker() {
+        ShowDropdown(row.label, row.options(), row.selected_option ? row.selected_option() : 0,
+                     [this, alive = std::weak_ptr<void>{alive_token}](int index) {
+                         if (alive.expired()) {
+                             return;
+                         }
+                         if (s_per_game && row.set_global && row.using_global()) {
+                             row.set_global(false);
+                         }
+                         row.choose_option(index);
+                         MarkDirty();
+                         UpdateFooter();
+                     });
     }
 
     bool Step(int dir) {
@@ -425,6 +444,7 @@ private:
 
     SettingsRow row;
     brls::Label* footer;
+    std::shared_ptr<void> alive_token{std::make_shared<char>()};
     std::string shown;
     bool shown_overridden{};
 };

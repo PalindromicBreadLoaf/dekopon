@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include "common/deko3d_name.h"
 #include "common/assert.h"
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
@@ -487,7 +488,7 @@ bool TextureRuntime::Reinterpret(Surface& source, Surface& dest,
     if (IsColor16(source.pixel_format) && IsColor16(dest.pixel_format)) {
         return ConvertColor16(source, dest, copy);
     }
-    LOG_WARNING(Render, "Deko3d: unimplemented reinterpretation {} -> {}",
+    LOG_WARNING(Render, DEKO3D_NAME ": unimplemented reinterpretation {} -> {}",
                 VideoCore::PixelFormatAsString(source.pixel_format),
                 VideoCore::PixelFormatAsString(dest.pixel_format));
     return false;
@@ -603,7 +604,7 @@ bool TextureRuntime::DrawReinterpret(Surface& source, Surface& dest,
         return false;
     }
     if (!reinterpret.attempted && !CreateReinterpretResources()) {
-        LOG_ERROR(Render, "deko3d: could not create the format reinterpretation shaders");
+        LOG_ERROR(Render, DEKO3D_NAME ": could not create the format reinterpretation shaders");
     }
     if (!reinterpret.ready) {
         return false;
@@ -820,7 +821,7 @@ void Surface::Alloc(std::unique_ptr<DkImage>& out_image, MemoryAllocation& out_a
 
     out_alloc = runtime->ImagePool().Allocate(size, alignment);
     if (!out_alloc) {
-        LOG_ERROR(Render, "Deko3d: failed to allocate {}x{} image ({} bytes)", width_, height_,
+        LOG_ERROR(Render, DEKO3D_NAME ": failed to allocate {}x{} image ({} bytes)", width_, height_,
                   size);
         return;
     }
@@ -873,7 +874,7 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
 
 void Surface::UploadCustom(const VideoCore::Material* material_, u32 level) {
     // TODO: Custom textures
-    LOG_WARNING(Render, "deko3d: custom texture upload is not implemented");
+    LOG_WARNING(Render, DEKO3D_NAME ": custom texture upload is not implemented");
 }
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,

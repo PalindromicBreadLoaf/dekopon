@@ -86,7 +86,11 @@ void RestoreAppletState() {
     if (appletGetAppletType() != AppletType_Application) {
         return;
     }
+#ifdef __SWITCH2__
+    appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleepNotify);
+#else
     appletSetFocusHandlingMode(AppletFocusHandlingMode_SuspendHomeSleep);
+#endif
     appletSetWirelessPriorityMode(AppletWirelessPriorityMode_Default);
 }
 
@@ -145,6 +149,8 @@ void ResetInputBlocks() {
 brls::View* CreateRoot() {
     auto* frame = new brls::AppletFrame(Shell::CreateLibraryView(OpenMenu));
     frame->setTitle("Dekopon");
+    frame->registerAction(
+        "", brls::BUTTON_B, [](brls::View*) { return true; }, true);
     return frame;
 }
 

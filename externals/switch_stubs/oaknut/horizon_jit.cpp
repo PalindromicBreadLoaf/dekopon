@@ -12,6 +12,10 @@
 #include <vector>
 #include <switch.h>
 
+#ifdef __SWITCH2__
+#include <kaihen.h>
+#endif
+
 #include <oaknut/horizon_jit.h>
 
 // Horizon only grants a process a handful of JIT objects, far fewer than there are PICA
@@ -43,6 +47,7 @@ struct Block {
 /// One pooled Jit that small allocations are carved out of.
 struct Chunk {
     Jit jit{};
+    bool published{};
     std::uint8_t* rw{};
     std::uint8_t* rx{};
     std::size_t size{};
@@ -61,6 +66,7 @@ struct Allocation {
     Chunk* chunk;  /// Null for a dedicated allocation.
     Jit* jit;      /// Dedicated allocations only.
     std::size_t offset;
+    bool published;
 };
 
 struct Pool {
@@ -77,12 +83,33 @@ Pool& GetPool() {
     return *pool;
 }
 
+void ReportError(const char* what, std::size_t size, ::Result rc) {
+    char message[128];
+    std::snprintf(message, sizeof(message), "oaknut: %s failed (%zu bytes, result 0x%x)", what,
+                  size, rc);
+    std::fprintf(stderr, "%s\n", message);
+}
+
+bool IsPersistentAlias(const Jit& jit) {
+#ifdef __SWITCH2__
+    return jit.type == JitType_SetProcessMemoryPermission && jit.rw_addr != jit.src_addr;
+#else
+    (void)jit;
+    return false;
+#endif
+}
+
 bool CreateJit(Jit* jit, std::size_t size) {
-    if (R_FAILED(jitCreate(jit, size))) {
-        // Most likely opened in applet mode.
-        std::fprintf(stderr,
-                     "oaknut: jitCreate(%zu) failed.\n",
-                     size);
+    if (const ::Result rc = jitCreate(jit, size); R_FAILED(rc)) {
+        ReportError("jitCreate", size, rc);
+        return false;
+    }
+    if (IsPersistentAlias(*jit)) {
+        return true;
+    }
+    if (jit->type != JitType_CodeMemory) {
+        std::fprintf(stderr, "oaknut: JIT memory is unsafe across threads.\n");
+        jitClose(jit);
         return false;
     }
     if (R_FAILED(jitTransitionToExecutable(jit))) {
@@ -101,6 +128,7 @@ Chunk* AddChunk(Pool& pool, std::size_t min_size) {
     }
 
     chunk->open = true;
+    chunk->published = IsPersistentAlias(chunk->jit);
     chunk->rw = static_cast<std::uint8_t*>(jitGetRwAddr(&chunk->jit));
     chunk->rx = static_cast<std::uint8_t*>(jitGetRxAddr(&chunk->jit));
     chunk->blocks.push_back({0, chunk->size, true});
@@ -151,7 +179,7 @@ void FreeIn(Chunk& chunk, std::size_t offset) {
 }
 
 JitAllocation Handle(Chunk* chunk, std::size_t offset) {
-    auto* allocation = new Allocation{chunk, nullptr, offset};
+    auto* allocation = new Allocation{chunk, nullptr, offset, chunk->published};
     return {allocation, chunk->rw + offset, chunk->rx + offset};
 }
 
@@ -190,7 +218,7 @@ JitAllocation JitAllocate(std::size_t size) {
         void* const rw = jitGetRwAddr(jit.get());
         void* const rx = jitGetRxAddr(jit.get());
         Jit* const owned = pool.dedicated.emplace_back(std::move(jit)).get();
-        return {new Allocation{nullptr, owned, 0}, rw, rx};
+        return {new Allocation{nullptr, owned, 0, IsPersistentAlias(*owned)}, rw, rx};
     }
 
     const std::size_t needed = AlignUp(size, BLOCK_ALIGN);
@@ -241,6 +269,25 @@ void JitFree(void* handle) {
     if (it != pool.chunks.end() && (*it)->blocks.size() == 1 && (*it)->blocks.front().free) {
         pool.chunks.erase(it);
     }
+}
+
+void JitPublish(void* handle, std::size_t offset, std::size_t size) {
+#ifdef __SWITCH2__
+    const auto* allocation = static_cast<const Allocation*>(handle);
+    if (allocation == nullptr || !allocation->published || size == 0) {
+        return;
+    }
+
+    Jit* const jit = allocation->chunk ? &allocation->chunk->jit : allocation->jit;
+    const KaihenJitRange range{allocation->offset + offset, size};
+    if (const ::Result rc = kaihenJitPublishRanges(jit, &range, 1); R_FAILED(rc)) {
+        ReportError("publishing JIT code", size, rc);
+    }
+#else
+    (void)handle;
+    (void)offset;
+    (void)size;
+#endif
 }
 
 } // namespace oaknut::horizon

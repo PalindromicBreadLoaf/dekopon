@@ -11,7 +11,7 @@
 #include "common/polyfill_thread.h"
 #include "video_core/overlay_geometry.h"
 #include "video_core/renderer_vulkan/vk_swapchain.h"
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
 #include "video_core/frame_generation.h"
 #include "video_core/renderer_vulkan/vk_lsfg.h"
 #endif
@@ -42,7 +42,7 @@ struct OverlayDraw {
 
 constexpr u32 kOverlayCount = 4;
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
 
 constexpr u64 kOverlayBufferSize = 256 * 1024;
 
@@ -67,7 +67,7 @@ struct Frame {
     vk::Semaphore render_ready;
     vk::Fence present_done;
     vk::CommandBuffer cmdbuf;
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     std::array<vk::CommandBuffer, kMaxGeneratedFrames> generated_cmdbufs;
     VideoCore::FrameGenerationDecision frame_gen;
     std::array<OverlayDraw, kOverlayCount> overlays;
@@ -97,7 +97,7 @@ public:
     /// Queues the provided frame for presentation.
     void Present(Frame* frame);
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     [[nodiscard]] VideoCore::FrameGenerationDecision ClassifyFrameGeneration();
 
     void SetOverlayRecorder(OverlayRecorder* recorder) {
@@ -147,7 +147,7 @@ private:
 
     void CopyToSwapchain(Frame* frame);
 
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     void CreateOverlayBuffer(Frame& frame);
 
     vk::RenderPass CreateOverlayRenderpass();
@@ -192,7 +192,7 @@ private:
     bool async_presentation{true};
     bool use_present_thread{true};
     void* last_render_surface{};
-#ifdef ENABLE_LSFG
+#ifdef ENABLE_LSFG_VK
     LsfgBridgePtr lsfg_bridge;
     struct LsfgConfig {
         u32 width;

@@ -71,7 +71,7 @@ public:
     u8 GetSampleCount() const;
 
     /// Updates the framebuffer layout of the contained render window handle.
-    void UpdateCurrentFramebufferLayout(bool is_portrait_mode = {});
+    virtual void UpdateCurrentFramebufferLayout(bool is_portrait_mode = {});
 
     /// Ends the current frame
     void EndFrame();

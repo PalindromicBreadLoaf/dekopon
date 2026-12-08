@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include "common/deko3d_name.h"
 #include "common/assert.h"
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
@@ -11,8 +12,8 @@
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_scheduler.h"
 
-MICROPROFILE_DEFINE(Deko3D_Flush, "Deko3D", "Flush", MP_RGB(100, 160, 220));
-MICROPROFILE_DEFINE(Deko3D_Wait, "Deko3D", "Wait", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Flush, DEKO3D_NAME, "Flush", MP_RGB(100, 160, 220));
+MICROPROFILE_DEFINE(Deko3D_Wait, DEKO3D_NAME, "Wait", MP_RGB(100, 160, 220));
 
 namespace Deko3D {
 
@@ -163,7 +164,7 @@ void Scheduler::AttachNextChunk(size_t min_size) {
         if (active_chunk >= next_chunk) {
             ++active_chunk;
         }
-        LOG_WARNING(Render, "deko3d: command memory grew to {} chunks", chunks.size());
+        LOG_WARNING(Render, DEKO3D_NAME ": command memory grew to {} chunks", chunks.size());
     } else if (!IsFree(chunks[next_chunk].tick)) {
         const u64 tick = chunks[next_chunk].tick;
         KickSubmitted();

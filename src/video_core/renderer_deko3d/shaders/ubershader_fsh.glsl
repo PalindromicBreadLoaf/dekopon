@@ -4,7 +4,7 @@
 
 #version 460
 
-// PICA fragment ubershader for the Deko3d backend.
+// PICA fragment ubershader for the deko3d backend.
 
 #define NUM_TEV_STAGES 6
 #define NUM_LIGHTS 8

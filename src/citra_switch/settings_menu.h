@@ -18,6 +18,9 @@ struct SettingsRow {
     std::function<void(int dir)> step;
     SettingsModal modal{SettingsModal::None};
     std::function<bool()> boolean;
+    std::function<std::vector<std::string>()> options;
+    std::function<int()> selected_option;
+    std::function<void(int)> choose_option;
     std::string description;
     bool is_header{};
     bool needs_restart{};

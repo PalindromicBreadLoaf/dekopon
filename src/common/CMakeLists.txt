@@ -146,6 +146,9 @@ endif()
 target_sources(citra_common PRIVATE
   horizon_boost.cpp
   horizon_boost.h
+  deko3d_name.h
+  horizon_clocks.cpp
+  horizon_clocks.h
   horizon_display.cpp
   horizon_display.h
   horizon_meminfo.cpp
@@ -157,7 +160,7 @@ target_sources(citra_common PRIVATE
 )
 if (DEKOPON)
   # <switch.h> pulls in libnx headers that clash with the precompiled header set.
-  set_source_files_properties(horizon_boost.cpp horizon_display.cpp horizon_meminfo.cpp
+  set_source_files_properties(horizon_boost.cpp horizon_clocks.cpp horizon_display.cpp horizon_meminfo.cpp
                               horizon_profiling.cpp horizon_thread.cpp
                               PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
