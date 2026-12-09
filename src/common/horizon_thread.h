@@ -41,6 +41,9 @@ bool PinCurrentThreadAffinity(std::int32_t preferred_core, std::uint64_t affinit
 // the second heavy thread takes the otherwise idle main thread.
 bool PinAsyncGpuThread();
 
+// Pins the deko3d shader compile worker off the GPU core.
+bool PinShaderWorkerThread();
+
 // Pins a Vulkan support thread.
 bool PinGraphicsSupportThread();
 

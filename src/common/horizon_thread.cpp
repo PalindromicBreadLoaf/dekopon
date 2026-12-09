@@ -81,6 +81,14 @@ bool PinAsyncGpuThread() {
 #endif
 }
 
+bool PinShaderWorkerThread() {
+#ifdef __SWITCH2__
+    return PinGraphicsSupportThread();
+#else
+    return PinCurrentThreadAffinity(CoreAudio, (1ULL << CoreAudio) | (1ULL << CoreFrontend));
+#endif
+}
+
 bool PinGraphicsSupportThread() {
 #ifdef __SWITCH2__
     return PinCurrentThreadAffinity(CoreSupportA, (1ULL << CoreSupportA) | (1ULL << CoreSupportB) |
@@ -126,6 +134,10 @@ std::vector<std::uint32_t> SupportCores() {
 }
 
 bool PinAsyncGpuThread() {
+    return false;
+}
+
+bool PinShaderWorkerThread() {
     return false;
 }
 

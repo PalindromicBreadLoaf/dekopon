@@ -30,6 +30,7 @@
 #include <span>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef __SWITCH2__
@@ -864,6 +865,28 @@ bool AllocateSamples(std::size_t wanted) {
     return false;
 }
 
+std::string DescribeClocks() {
+    if (R_FAILED(clkrstInitialize())) {
+        return {};
+    }
+    constexpr std::array<std::pair<const char*, PcvModuleId>, 3> modules{{
+        {"cpu", PcvModuleId_CpuBus}, {"gpu", PcvModuleId_GPU}, {"mem", PcvModuleId_EMC}}};
+    std::string out = "clocks";
+    for (const auto& [name, module] : modules) {
+        ClkrstSession session;
+        u32 hz = 0;
+        if (R_SUCCEEDED(clkrstOpenSession(&session, module, 3))) {
+            clkrstGetClockRate(&session, &hz);
+            clkrstCloseSession(&session);
+        }
+        char text[32];
+        std::snprintf(text, sizeof(text), " %s %.1f", name, hz / 1e6);
+        out += text;
+    }
+    clkrstExit();
+    return out + " MHz\n";
+}
+
 } // namespace
 
 bool IsProfileCaptureRunning() {
@@ -898,7 +921,7 @@ void StartProfileCapture(float seconds, const std::string& description,
         std::strftime(started, sizeof(started), "%Y-%m-%d %H:%M:%S", &local);
         s_capture.started_at = started;
     }
-    s_capture.description = description;
+    s_capture.description = description + DescribeClocks();
 
     std::string name = "profile-" + std::string(stamp) + ".txt";
     std::string dir = report_dir.empty() ? "sdmc:/switch/dekopon/log/" : report_dir;
