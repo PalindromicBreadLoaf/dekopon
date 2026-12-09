@@ -18,6 +18,7 @@
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_memory.h"
 #include "video_core/renderer_deko3d/dk_scheduler.h"
+#include "video_core/renderer_deko3d/dk_texture_filter.h"
 
 namespace VideoCore {
 struct Material;
@@ -44,6 +45,7 @@ class Surface;
  */
 class TextureRuntime {
     friend class Surface;
+    friend class TextureFilterer;
 
 public:
     explicit TextureRuntime(DkDevice device, DkQueue queue);
@@ -66,8 +68,8 @@ public:
         return GetResourceFreeTick();
     }
 
-    bool SupportsCustomFormat(VideoCore::CustomPixelFormat) const {
-        return false;
+    bool SupportsCustomFormat(VideoCore::CustomPixelFormat format) const {
+        return GetFormatTuple(format).format != DkImageFormat_None;
     }
 
     /// Submits and waits for any pending GPU work.
@@ -168,6 +170,7 @@ private:
     std::unique_ptr<Scheduler> scheduler;
     bool transfer_dirty = false;
     bool render_pending = false;
+    std::unique_ptr<TextureFilterer> filterer;
 
 public:
     std::unique_ptr<MemoryPool> image_pool;
@@ -200,6 +203,15 @@ public:
     /// Returns the deko3d image.
     [[nodiscard]] DkImage* Image(bool scaled = true) const noexcept {
         return (scaled && scaled_image) ? scaled_image.get() : image.get();
+    }
+
+    /// Returns the normal map of a custom material
+    [[nodiscard]] const DkImage* NormalImage() const noexcept {
+        return normal_image.get();
+    }
+
+    [[nodiscard]] const DkImageDescriptor& NormalDescriptor() const noexcept {
+        return normal_descriptor;
     }
 
     /// Builds a default image view over the surface image.
@@ -235,6 +247,10 @@ private:
 
     void UpdateSampleDescriptor();
 
+    [[nodiscard]] bool IsCompressed() const noexcept {
+        return material != nullptr && VideoCore::IsCustomFormatCompressed(custom_format);
+    }
+
 private:
     TextureRuntime* runtime;
     FormatTuple tuple;
@@ -243,6 +259,12 @@ private:
     MemoryAllocation allocation;
     MemoryAllocation scaled_allocation;
     DkImageDescriptor sample_descriptor{};
+    std::unique_ptr<DkImage> normal_image;
+    MemoryAllocation normal_allocation;
+    DkImageDescriptor normal_descriptor{};
+    u32 image_levels = 1;
+    u32 sampled_levels = 0; // 0 samples every level
+    bool has_custom_mips = false;
 };
 
 class Framebuffer : public VideoCore::FramebufferParams {

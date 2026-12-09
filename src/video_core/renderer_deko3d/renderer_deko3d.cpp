@@ -13,6 +13,7 @@
 #include "common/color.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "core/3ds.h"
 #include "core/core.h"
 #include "core/frontend/emu_window.h"
 #include "core/memory.h"
@@ -45,8 +46,9 @@ constexpr u32 NumImageDescriptors = FgGeneratedImageSlot + MaxGeneratedFrames;
 #ifdef ENABLE_LSFG
 static_assert(MaxGeneratedFrames == FrameGenerator::MaxGeneratedFrames);
 #endif
-constexpr u32 NumSamplers = 1;
-constexpr u32 SamplerSlot = 0;
+constexpr u32 NumSamplers = 2;
+constexpr u32 LinearSampler = 0;
+constexpr u32 NearestSampler = 1;
 
 constexpr u32 OverlayUniformSize = DK_UNIFORM_BUF_ALIGNMENT;
 constexpr u32 OverlayMemorySize = 512 * 1024;
@@ -88,6 +90,12 @@ void DecodeRow(Pica::PixelFormat format, const u8* src, u8* dst, u32 width) {
         dst[x * 4 + 3] = color.a();
     }
 }
+void ClearToBackground(DkCmdBuf cmdbuf) {
+    dkCmdBufClearColorFloat(cmdbuf, 0, DkColorMask_RGBA, Settings::values.bg_red.GetValue(),
+                            Settings::values.bg_green.GetValue(),
+                            Settings::values.bg_blue.GetValue(), 1.0f);
+}
+
 bool WantsHighRefresh() {
 #if defined(__SWITCH2__) && defined(ENABLE_LSFG)
     return Settings::values.use_frame_generation.GetValue();
@@ -194,7 +202,7 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
     if (!shaders_ok) {
         LOG_ERROR(Render, DEKO3D_NAME ": present shaders unavailable. Things will be broken.");
     }
-    SetupSampler();
+    SetupSamplers();
     CreateOverlayFont();
 
     runtime = std::make_unique<TextureRuntime>(device, queue);
@@ -257,10 +265,10 @@ void RendererDeko3D::UpdateCurrentFramebufferLayout(bool is_portrait_mode) {
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height, is_portrait_mode);
 }
 
-void RendererDeko3D::UpdateDisplayMode() {
+bool RendererDeko3D::UpdateDisplayMode() {
     const DisplayDimensions dims = QueryDisplayDimensions(WantsHighRefresh());
     if (dims.width == fb_width && dims.height == fb_height) {
-        return;
+        return false;
     }
 
     dkQueueWaitIdle(queue);
@@ -274,6 +282,7 @@ void RendererDeko3D::UpdateDisplayMode() {
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height);
     high_refresh_wanted = !WantsHighRefresh();
     LOG_INFO(Render, DEKO3D_NAME ": display mode changed to {}x{}", fb_width, fb_height);
+    return true;
 }
 
 bool RendererDeko3D::LoadShaders() {
@@ -281,9 +290,11 @@ bool RendererDeko3D::LoadShaders() {
         DkShader& shader;
         const char* path;
     };
-    const std::array<ShaderSpec, 4> specs{{
+    const std::array<ShaderSpec, 6> specs{{
         {present_vsh, "romfs:/shaders/present_vsh.dksh"},
         {present_fsh, "romfs:/shaders/present_fsh.dksh"},
+        {anaglyph_fsh, "romfs:/shaders/present_anaglyph_fsh.dksh"},
+        {interlaced_fsh, "romfs:/shaders/present_interlaced_fsh.dksh"},
         {overlay_vsh, "romfs:/shaders/overlay_vsh.dksh"},
         {overlay_fsh, "romfs:/shaders/overlay_fsh.dksh"},
     }};
@@ -339,25 +350,25 @@ bool RendererDeko3D::LoadShaders() {
     return true;
 }
 
-void RendererDeko3D::SetupSampler() {
-    DkSampler sampler;
-    dkSamplerDefaults(&sampler);
-    sampler.minFilter = DkFilter_Linear;
-    sampler.magFilter = DkFilter_Linear;
-    sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
-    sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
-
-    DkSamplerDescriptor descriptor;
-    dkSamplerDescriptorInitialize(&descriptor, &sampler);
+void RendererDeko3D::SetupSamplers() {
+    std::array<DkSamplerDescriptor, NumSamplers> descriptors;
+    for (u32 slot = 0; slot < NumSamplers; ++slot) {
+        DkSampler sampler;
+        dkSamplerDefaults(&sampler);
+        sampler.minFilter = slot == LinearSampler ? DkFilter_Linear : DkFilter_Nearest;
+        sampler.magFilter = sampler.minFilter;
+        sampler.wrapMode[0] = DkWrapMode_ClampToEdge;
+        sampler.wrapMode[1] = DkWrapMode_ClampToEdge;
+        sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
+        dkSamplerDescriptorInitialize(&descriptors[slot], &sampler);
+    }
 
     DkCmdBuf cmdbuf = frames[0].cmdbuf;
     dkCmdBufClear(cmdbuf);
     dkCmdBufAddMemory(cmdbuf, frames[0].cmdbuf_memblock, 0, CmdBufMemorySize);
     for (auto& frame : frames) {
-        dkCmdBufPushData(cmdbuf,
-                         frame.sampler_descriptor_set + SamplerSlot * sizeof(DkSamplerDescriptor),
-                         &descriptor, sizeof(descriptor));
+        dkCmdBufPushData(cmdbuf, frame.sampler_descriptor_set, descriptors.data(),
+                         sizeof(descriptors));
     }
     dkQueueSubmitCommands(queue, dkCmdBufFinishList(cmdbuf));
     dkQueueWaitIdle(queue);
@@ -558,52 +569,131 @@ void RendererDeko3D::UploadScreen(FrameContext& frame, ScreenTexture& screen,
 void RendererDeko3D::PrepareScreens(FrameContext& frame) {
     const auto& framebuffer_config = pica.regs.framebuffer_config;
     const auto& regs_lcd = pica.regs_lcd;
+    const auto& layout = render_window.GetFramebufferLayout();
 
-    const auto& top = framebuffer_config[0];
-    const auto& bottom = framebuffer_config[1];
+    std::array<bool, NumScreens> presented{};
+    if (layout.top_screen_enabled) {
+        if (layout.render_3d_mode == Settings::StereoRenderOption::Off) {
+            presented[static_cast<u32>(Settings::values.mono_render_option.GetValue())] = true;
+        } else {
+            presented[0] = presented[1] = true;
+        }
+    }
+    presented[2] = layout.bottom_screen_enabled;
 
-    const PAddr top_addr = top.active_fb == 0 ? top.address_left1 : top.address_left2;
-    const PAddr bottom_addr = bottom.active_fb == 0 ? bottom.address_left1 : bottom.address_left2;
-
-    UploadScreen(frame, frame.screens[0], top, top_addr, regs_lcd.color_fill_top);
-    UploadScreen(frame, frame.screens[1], bottom, bottom_addr, regs_lcd.color_fill_bottom);
+    for (u32 i = 0; i < NumScreens; ++i) {
+        if (!presented[i]) {
+            frame.screens[i].valid = false;
+            continue;
+        }
+        const u32 fb_id = i == 2 ? 1 : 0;
+        const auto& framebuffer = framebuffer_config[fb_id];
+        const bool right_eye =
+            i == 1 && framebuffer.address_right1 != 0 && framebuffer.address_right2 != 0;
+        const PAddr address =
+            framebuffer.active_fb == 0
+                ? (right_eye ? framebuffer.address_right1 : framebuffer.address_left1)
+                : (right_eye ? framebuffer.address_right2 : framebuffer.address_left2);
+        UploadScreen(frame, frame.screens[i], framebuffer, address,
+                     fb_id == 0 ? regs_lcd.color_fill_top : regs_lcd.color_fill_bottom);
+    }
 }
 
-void RendererDeko3D::DrawScreenQuad(FrameContext& frame, u32 image_slot,
-                                    const ScreenTexture& screen, const Common::Rectangle<u32>& rect,
-                                    u32 width, u32 height) {
-    const auto ndc_x = [width](float px) { return px / static_cast<float>(width) * 2.0f - 1.0f; };
-    const auto ndc_y = [height](float py) { return py / static_cast<float>(height) * 2.0f - 1.0f; };
+void RendererDeko3D::DrawScreenQuad(FrameContext& frame, const Layout::FramebufferLayout& layout,
+                                    u32 left, u32 right, float x, float y, float w, float h) {
+    if (!frame.screens[left].valid) {
+        return;
+    }
+    if (!frame.screens[right].valid) {
+        right = left;
+    }
+    const ScreenTexture& screen = frame.screens[left];
 
-    const float x0 = ndc_x(static_cast<float>(rect.left));
-    const float x1 = ndc_x(static_cast<float>(rect.right));
-    const float y0 = ndc_y(static_cast<float>(rect.top));
-    const float y1 = ndc_y(static_cast<float>(rect.bottom));
+    const float x0 = x / static_cast<float>(layout.width) * 2.0f - 1.0f;
+    const float x1 = (x + w) / static_cast<float>(layout.width) * 2.0f - 1.0f;
+    const float y0 = y / static_cast<float>(layout.height) * 2.0f - 1.0f;
+    const float y1 = (y + h) / static_cast<float>(layout.height) * 2.0f - 1.0f;
 
     // Texcoords are transposed (U<->window-Y, V<->window-X).
-    DrawQuad(frame, image_slot,
+    const float ut = screen.u_top;
+    const float ub = screen.u_bottom;
+    const float vl = screen.v_left;
+    const float vr = screen.v_right;
+    // Top left, top right, bottom left, bottom right.
+    std::array<std::array<float, 2>, 4> uv;
+    switch (layout.GetOrientation()) {
+    case Layout::DisplayOrientation::Portrait:
+        uv = {{{ut, vr}, {ub, vr}, {ut, vl}, {ub, vl}}};
+        break;
+    case Layout::DisplayOrientation::LandscapeFlipped:
+        uv = {{{ub, vr}, {ub, vl}, {ut, vr}, {ut, vl}}};
+        break;
+    case Layout::DisplayOrientation::PortraitFlipped:
+        uv = {{{ub, vl}, {ut, vl}, {ub, vr}, {ut, vr}}};
+        break;
+    case Layout::DisplayOrientation::Landscape:
+    default:
+        uv = {{{ut, vl}, {ut, vr}, {ub, vl}, {ub, vr}}};
+        break;
+    }
+
+    const u32 sampler = Settings::values.filter_mode.GetValue() ? LinearSampler : NearestSampler;
+    DrawQuad(frame, left, right, sampler,
              {
-                 x0,
-                 y0,
-                 screen.u_top,
-                 screen.v_left,
-                 x1,
-                 y0,
-                 screen.u_top,
-                 screen.v_right,
-                 x0,
-                 y1,
-                 screen.u_bottom,
-                 screen.v_left,
-                 x1,
-                 y1,
-                 screen.u_bottom,
-                 screen.v_right,
+                 x0, y0, uv[0][0], uv[0][1], //
+                 x1, y0, uv[1][0], uv[1][1], //
+                 x0, y1, uv[2][0], uv[2][1], //
+                 x1, y1, uv[3][0], uv[3][1], //
              });
 }
 
-void RendererDeko3D::DrawQuad(FrameContext& frame, u32 image_slot,
-                              const std::array<float, 16>& vertices) {
+void RendererDeko3D::DrawScreen(FrameContext& frame, const Layout::FramebufferLayout& layout,
+                                bool bottom, const Common::Rectangle<u32>& rect) {
+    if (bottom ? !layout.bottom_screen_enabled : !layout.top_screen_enabled) {
+        return;
+    }
+    const float x = static_cast<float>(rect.left);
+    const float y = static_cast<float>(rect.top);
+    const float w = static_cast<float>(rect.GetWidth());
+    const float h = static_cast<float>(rect.GetHeight());
+    const float half = static_cast<float>(layout.width / 2);
+
+    const bool swap_eyes = Settings::values.swap_eyes_3d.GetValue();
+    const u32 left = bottom ? 2 : (swap_eyes ? 1 : 0);
+    const u32 right = bottom ? 2 : (swap_eyes ? 0 : 1);
+
+    switch (layout.render_3d_mode) {
+    case Settings::StereoRenderOption::Off: {
+        const u32 eye =
+            bottom ? 2 : static_cast<u32>(Settings::values.mono_render_option.GetValue());
+        DrawScreenQuad(frame, layout, eye, eye, x, y, w, h);
+        break;
+    }
+    case Settings::StereoRenderOption::SideBySide:
+        DrawScreenQuad(frame, layout, left, left, x / 2, y, w / 2, h);
+        DrawScreenQuad(frame, layout, right, right, x / 2 + half, y, w / 2, h);
+        break;
+    case Settings::StereoRenderOption::SideBySideFull:
+        DrawScreenQuad(frame, layout, left, left, x, y, w, h);
+        DrawScreenQuad(frame, layout, right, right, x + half, y, w, h);
+        break;
+    case Settings::StereoRenderOption::CardboardVR:
+        DrawScreenQuad(frame, layout, left, left, x, y, w, h);
+        DrawScreenQuad(frame, layout, right, right,
+                       x - 2.0f * layout.cardboard.user_x_shift + half, y, w, h);
+        break;
+    case Settings::StereoRenderOption::Anaglyph:
+    case Settings::StereoRenderOption::Interlaced:
+        DrawScreenQuad(frame, layout, left, right, x, y, w, h);
+        break;
+    case Settings::StereoRenderOption::ReverseInterlaced:
+        DrawScreenQuad(frame, layout, right, left, x, y, w, h);
+        break;
+    }
+}
+
+void RendererDeko3D::DrawQuad(FrameContext& frame, u32 image_slot, u32 right_image_slot,
+                              u32 sampler_slot, const std::array<float, 16>& vertices) {
     static_assert(sizeof(vertices) == 4 * sizeof(PresentVertex));
     frame.vertex_offset = AlignUp(frame.vertex_offset, static_cast<u32>(sizeof(PresentVertex)));
     if (frame.vertex_offset + sizeof(vertices) > VertexMemorySize) {
@@ -615,8 +705,11 @@ void RendererDeko3D::DrawQuad(FrameContext& frame, u32 image_slot,
         dkMemBlockGetGpuAddr(frame.vertex_memblock) + frame.vertex_offset;
     frame.vertex_offset += sizeof(vertices);
 
-    const DkResHandle texture_handle = dkMakeTextureHandle(image_slot, SamplerSlot);
-    dkCmdBufBindTextures(frame.cmdbuf, DkStage_Fragment, 0, &texture_handle, 1);
+    const std::array<DkResHandle, 2> handles = {
+        dkMakeTextureHandle(image_slot, sampler_slot),
+        dkMakeTextureHandle(right_image_slot, sampler_slot),
+    };
+    dkCmdBufBindTextures(frame.cmdbuf, DkStage_Fragment, 0, handles.data(), handles.size());
     dkCmdBufBindVtxBuffer(frame.cmdbuf, 0, vertex_addr, sizeof(vertices));
     dkCmdBufDraw(frame.cmdbuf, DkPrimitive_TriangleStrip, 4, 1, 0, 0);
 }
@@ -643,6 +736,77 @@ void RendererDeko3D::DrawOverlay(FrameContext& frame, const VideoCore::OverlayGe
                               batch.color.data());
         dkCmdBufDraw(frame.cmdbuf, DkPrimitive_Triangles, batch.count, 1, batch.first, 0);
     }
+}
+
+void RendererDeko3D::BindOverlayState(FrameContext& frame) {
+    DkColorState color_state;
+    dkColorStateDefaults(&color_state);
+    dkColorStateSetBlendEnable(&color_state, 0, true);
+    dkCmdBufBindColorState(frame.cmdbuf, &color_state);
+
+    const DkShader* shaders[2] = {&overlay_vsh, &overlay_fsh};
+    dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
+    const DkResHandle font_handle = dkMakeTextureHandle(FontImageSlot, LinearSampler);
+    dkCmdBufBindTextures(frame.cmdbuf, DkStage_Fragment, 0, &font_handle, 1);
+    dkCmdBufBindUniformBuffer(frame.cmdbuf, DkStage_Fragment, 0,
+                              dkMemBlockGetGpuAddr(frame.overlay_memblock), OverlayUniformSize);
+    frame.overlay_offset = std::max(frame.overlay_offset, OverlayUniformSize);
+}
+
+void RendererDeko3D::DrawCursor(FrameContext& frame, const Layout::FramebufferLayout& layout) {
+    const auto cursor = render_window.GetCursorInfo();
+    if (!cursor.visible || !overlay_font_ok) {
+        return;
+    }
+
+    const auto& window_layout = render_window.GetFramebufferLayout();
+    const float scale =
+        static_cast<float>(layout.width) / static_cast<float>(window_layout.width);
+
+    const float buf_w = static_cast<float>(layout.width);
+    const float buf_h = static_cast<float>(layout.height);
+    const auto& screen = layout.bottom_screen;
+    const float cy = (screen.top + cursor.projected_y * scale) / buf_h * 2.0f - 1.0f;
+    const float ratio = static_cast<float>(screen.GetHeight()) / 30.0f;
+    const float rw = ratio / buf_w;
+    const float rh = ratio / buf_h;
+    const float bt = screen.top / buf_h * 2.0f - 1.0f;
+    const float bb = screen.bottom / buf_h * 2.0f - 1.0f;
+
+    VideoCore::OverlayGeometry geometry;
+    const auto add_quad = [&geometry](float left, float top, float right, float bottom) {
+        for (const auto& [x, y] : {std::pair{left, top}, std::pair{right, top},
+                                   std::pair{right, bottom}, std::pair{left, top},
+                                   std::pair{right, bottom}, std::pair{left, bottom}}) {
+            geometry.vertices.insert(geometry.vertices.end(),
+                                     {x, y, Vulkan::OverlayFont::kWhiteU,
+                                      Vulkan::OverlayFont::kWhiteV});
+        }
+    };
+    const auto add_crosshair = [&](float offset) {
+        const float cx =
+            (screen.left + cursor.projected_x * scale + offset) / buf_w * 2.0f - 1.0f;
+        const float bl = (screen.left + offset) / buf_w * 2.0f - 1.0f;
+        const float br = (screen.right + offset) / buf_w * 2.0f - 1.0f;
+        add_quad(std::max(cx - rw / 5.0f, bl), std::max(cy - rh, bt),
+                 std::min(cx + rw / 5.0f, br), std::min(cy + rh, bb));
+        add_quad(std::max(cx - rw, bl), std::max(cy - rh / 5.0f, bt), std::min(cx + rw, br),
+                 std::min(cy + rh / 5.0f, bb));
+    };
+    add_crosshair(0.0f);
+    if (layout.render_3d_mode == Settings::StereoRenderOption::CardboardVR) {
+        add_crosshair(layout.width / 2.0f - 2.0f * layout.cardboard.user_x_shift);
+    }
+    geometry.batches.push_back(
+        {{1.0f, 1.0f, 1.0f, 1.0f}, 0, static_cast<u32>(geometry.vertices.size() / 4)});
+
+    BindOverlayState(frame);
+    DkBlendState blend_state;
+    dkBlendStateDefaults(&blend_state);
+    dkBlendStateSetFactors(&blend_state, DkBlendFactor_InvDstColor, DkBlendFactor_InvSrcColor,
+                           DkBlendFactor_One, DkBlendFactor_Zero);
+    dkCmdBufBindBlendStates(frame.cmdbuf, 0, &blend_state, 1);
+    DrawOverlay(frame, geometry);
 }
 
 void RendererDeko3D::DrawOverlays(FrameContext& frame) {
@@ -675,23 +839,12 @@ void RendererDeko3D::DrawOverlays(FrameContext& frame) {
         return;
     }
 
-    DkColorState color_state;
-    dkColorStateDefaults(&color_state);
-    dkColorStateSetBlendEnable(&color_state, 0, true);
+    BindOverlayState(frame);
     DkBlendState blend_state;
     dkBlendStateDefaults(&blend_state);
     dkBlendStateSetFactors(&blend_state, DkBlendFactor_SrcAlpha, DkBlendFactor_InvSrcAlpha,
                            DkBlendFactor_One, DkBlendFactor_InvSrcAlpha);
-    dkCmdBufBindColorState(frame.cmdbuf, &color_state);
     dkCmdBufBindBlendStates(frame.cmdbuf, 0, &blend_state, 1);
-
-    const DkShader* shaders[2] = {&overlay_vsh, &overlay_fsh};
-    dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
-    const DkResHandle font_handle = dkMakeTextureHandle(FontImageSlot, SamplerSlot);
-    dkCmdBufBindTextures(frame.cmdbuf, DkStage_Fragment, 0, &font_handle, 1);
-    dkCmdBufBindUniformBuffer(frame.cmdbuf, DkStage_Fragment, 0,
-                              dkMemBlockGetGpuAddr(frame.overlay_memblock), OverlayUniformSize);
-    frame.overlay_offset = std::max(frame.overlay_offset, OverlayUniformSize);
 
     for (const auto& overlay : overlays) {
         DrawOverlay(frame, overlay);
@@ -758,14 +911,46 @@ void RendererDeko3D::BeginTarget(FrameContext& frame, const DkImage& image, u32 
     dkCmdBufSetScissors(frame.cmdbuf, 0, &scissor, 1);
 }
 
-void RendererDeko3D::DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout,
-                                 u32 width, u32 height) {
-    if (frame.screens[0].valid && layout.top_screen_enabled) {
-        DrawScreenQuad(frame, 0, frame.screens[0], layout.top_screen, width, height);
+void RendererDeko3D::DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout) {
+    const bool anaglyph = layout.render_3d_mode == Settings::StereoRenderOption::Anaglyph;
+    const bool interlaced =
+        layout.render_3d_mode == Settings::StereoRenderOption::Interlaced ||
+        layout.render_3d_mode == Settings::StereoRenderOption::ReverseInterlaced;
+    if (anaglyph || interlaced) {
+        const DkShader* shaders[2] = {&present_vsh, anaglyph ? &anaglyph_fsh : &interlaced_fsh};
+        dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
     }
-    if (frame.screens[1].valid && layout.bottom_screen_enabled) {
-        DrawScreenQuad(frame, 1, frame.screens[1], layout.bottom_screen, width, height);
+
+    const auto set_opacity = [&frame](float alpha) {
+        if (alpha >= 1.0f) {
+            return;
+        }
+        DkColorState color_state;
+        dkColorStateDefaults(&color_state);
+        dkColorStateSetBlendEnable(&color_state, 0, true);
+        DkBlendState blend_state;
+        dkBlendStateDefaults(&blend_state);
+        dkBlendStateSetFactors(&blend_state, DkBlendFactor_ConstAlpha,
+                               DkBlendFactor_InvConstAlpha, DkBlendFactor_ConstAlpha,
+                               DkBlendFactor_InvConstAlpha);
+        dkCmdBufBindColorState(frame.cmdbuf, &color_state);
+        dkCmdBufBindBlendStates(frame.cmdbuf, 0, &blend_state, 1);
+        dkCmdBufSetBlendConst(frame.cmdbuf, 0.0f, 0.0f, 0.0f, alpha);
+    };
+
+    if (!Settings::values.swap_screen.GetValue()) {
+        DrawScreen(frame, layout, false, layout.top_screen);
+        set_opacity(layout.bottom_opacity);
+        DrawScreen(frame, layout, true, layout.bottom_screen);
+    } else {
+        DrawScreen(frame, layout, true, layout.bottom_screen);
+        set_opacity(layout.top_opacity);
+        DrawScreen(frame, layout, false, layout.top_screen);
     }
+    if (layout.additional_screen_enabled) {
+        DrawScreen(frame, layout, layout.additional_screen_is_bottom, layout.additional_screen);
+    }
+    DrawCursor(frame, layout);
 }
 
 void RendererDeko3D::SubmitFrameCommands(FrameContext& frame) {
@@ -797,7 +982,7 @@ void RendererDeko3D::Present(FrameContext& frame) {
 
     const int slot = dkQueueAcquireImage(queue, swapchain);
     BeginTarget(frame, framebuffers[slot], fb_width, fb_height);
-    dkCmdBufClearColorFloat(frame.cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+    ClearToBackground(frame.cmdbuf);
 
     if (shaders_ok) {
         // Make sure the uploads and descriptor writes are visible to the sampler before drawing.
@@ -805,7 +990,7 @@ void RendererDeko3D::Present(FrameContext& frame) {
         dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Full,
                         DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
         BindPresentState(frame);
-        DrawScreens(frame, render_window.GetFramebufferLayout(), fb_width, fb_height);
+        DrawScreens(frame, render_window.GetFramebufferLayout());
         if (overlay_font_ok) {
             DrawOverlays(frame);
         }
@@ -898,9 +1083,9 @@ bool RendererDeko3D::PresentGenerated(FrameContext& frame) {
                     DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
 
     BeginTarget(frame, compose_image, compose.width, compose.height);
-    dkCmdBufClearColorFloat(frame.cmdbuf, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+    ClearToBackground(frame.cmdbuf);
     BindPresentState(frame);
-    DrawScreens(frame, compose, compose.width, compose.height);
+    DrawScreens(frame, compose);
 
     dkCmdBufBarrier(frame.cmdbuf, DkBarrier_Fragments, 0);
     DkImageView compose_view;
@@ -928,7 +1113,7 @@ bool RendererDeko3D::PresentGenerated(FrameContext& frame) {
         const int slot = dkQueueAcquireImage(queue, swapchain);
         BeginTarget(frame, framebuffers[slot], fb_width, fb_height);
         BindPresentState(frame);
-        DrawQuad(frame, image_slot, FullTarget);
+        DrawQuad(frame, image_slot, image_slot, LinearSampler, FullTarget);
         if (overlay_font_ok) {
             DrawOverlays(frame);
         }
@@ -984,19 +1169,21 @@ void RendererDeko3D::SwapBuffers() {
         return;
     }
 
-    UpdateDisplayMode();
+    const bool display_changed = UpdateDisplayMode();
 
     if (rasterizer) {
         rasterizer->TickFrame();
     }
 
+    bool skip_duplicates = Settings::values.use_skip_duplicate_frames.GetValue();
 #ifdef ENABLE_LSFG
-    const bool frame_generation = Settings::values.use_frame_generation.GetValue();
-    if (frame_generation && !Core::PerfStats::game_frames_updated) {
+    skip_duplicates |= Settings::values.use_frame_generation.GetValue();
+#endif
+    if (skip_duplicates && !display_changed && !Core::PerfStats::game_frames_updated) {
+        runtime->GetScheduler().Flush();
         EndFrame();
         return;
     }
-#endif
 
     frame_index = (frame_index + 1) % NumFramesInFlight;
     FrameContext& frame = frames[frame_index];
@@ -1017,11 +1204,7 @@ void RendererDeko3D::SwapBuffers() {
     Present(frame);
     dkQueueSignalFence(queue, &frame.fence, false);
     frame.fence_pending = true;
-#ifdef ENABLE_LSFG
-    if (frame_generation) {
-        Core::PerfStats::game_frames_updated = false;
-    }
-#endif
+    Core::PerfStats::game_frames_updated = false;
     EndFrame();
 }
 

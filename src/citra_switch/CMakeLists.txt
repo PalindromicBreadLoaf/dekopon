@@ -196,6 +196,8 @@ if (ENABLE_DEKO3D)
 
     dk_add_shader(present_vsh vert)
     dk_add_shader(present_fsh frag)
+    dk_add_shader(present_anaglyph_fsh frag)
+    dk_add_shader(present_interlaced_fsh frag)
     dk_add_shader(overlay_vsh vert)
     dk_add_shader(overlay_fsh frag)
     dk_add_shader(ubershader_vsh vert)

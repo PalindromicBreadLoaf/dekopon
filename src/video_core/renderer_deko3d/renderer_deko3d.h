@@ -75,8 +75,7 @@ public:
     static constexpr unsigned NumFramebuffers = 3;
     // How many frames' worth of CPU-written GPU resources may be in flight at once.
     static constexpr unsigned NumFramesInFlight = 2;
-    // screens[0] = top, [1] = bottom.
-    static constexpr unsigned NumScreens = 2;
+    static constexpr unsigned NumScreens = 3;
 
 private:
     /// Per-frame GPU resources
@@ -110,11 +109,11 @@ private:
     /// Destroys the swapchain and framebuffer memory.
     void DestroySwapchain();
     /// Reacts to a dock/undock by resizing the swapchain and the window layout.
-    void UpdateDisplayMode();
+    bool UpdateDisplayMode();
     /// Loads the precompiled present shaders from romfs.
     bool LoadShaders();
-    /// Records the immutable sampler descriptor into every frame context.
-    void SetupSampler();
+    /// Records the immutable sampler descriptors into every frame context.
+    void SetupSamplers();
     /// Uploads the overlay font atlas the FPS counter for quick menu
     void CreateOverlayFont();
 
@@ -136,12 +135,15 @@ private:
     void BindPresentState(FrameContext& frame);
     /// Binds an image as the render target and covers it with the viewport and scissor.
     void BeginTarget(FrameContext& frame, const DkImage& image, u32 width, u32 height);
-    void DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout, u32 width,
-                     u32 height);
-    /// Records a single textured quad for one screen at its window rectangle.
-    void DrawScreenQuad(FrameContext& frame, u32 image_slot, const ScreenTexture& screen,
-                        const Common::Rectangle<u32>& rect, u32 width, u32 height);
-    void DrawQuad(FrameContext& frame, u32 image_slot, const std::array<float, 16>& vertices);
+    void DrawScreens(FrameContext& frame, const Layout::FramebufferLayout& layout);
+    void DrawScreen(FrameContext& frame, const Layout::FramebufferLayout& layout, bool bottom,
+                    const Common::Rectangle<u32>& rect);
+    void DrawScreenQuad(FrameContext& frame, const Layout::FramebufferLayout& layout, u32 left,
+                        u32 right, float x, float y, float w, float h);
+    void DrawQuad(FrameContext& frame, u32 image_slot, u32 right_image_slot, u32 sampler_slot,
+                  const std::array<float, 16>& vertices);
+    void DrawCursor(FrameContext& frame, const Layout::FramebufferLayout& layout);
+    void BindOverlayState(FrameContext& frame);
     void SubmitFrameCommands(FrameContext& frame);
     void FinishPresent(FrameContext& frame, int slot);
     /// Records the FPS counter, shader notice, toast, and quick menu over the screens.
@@ -183,6 +185,8 @@ private:
     DkMemBlock code_memblock = nullptr;
     DkShader present_vsh{};
     DkShader present_fsh{};
+    DkShader anaglyph_fsh{};
+    DkShader interlaced_fsh{};
     DkShader overlay_vsh{};
     DkShader overlay_fsh{};
     bool shaders_ok = false;

@@ -423,6 +423,7 @@ void RasterizerDeko3D::SyncFixedState() {
 void RasterizerDeko3D::PrepareTextureUnits() {
     MICROPROFILE_SCOPE(Deko3D_PrepareTextureUnits);
     shadow_images.fill(nullptr);
+    normal_map.image = nullptr;
     const auto pica_textures = regs.texturing.GetTextures();
     for (u32 unit = 0; unit < pica_textures.size(); ++unit) {
         const auto& texture = pica_textures[unit];
@@ -445,7 +446,14 @@ void RasterizerDeko3D::PrepareTextureUnits() {
         refs.image = surface.Image();
         refs.descriptor = surface.SampleDescriptor();
         refs.sampler = res_cache.GetSampler(texture.config).Descriptor();
+        if (!cube && surface.HasNormalMap() && surface.NormalImage() != nullptr) {
+            normal_map = {surface.NormalImage(), surface.NormalDescriptor(), refs.sampler};
+        }
     }
+}
+
+bool RasterizerDeko3D::UsesCustomNormal() const {
+    return normal_map.image != nullptr && !regs.lighting.disable;
 }
 
 const Surface& RasterizerDeko3D::GetTextureCube(
@@ -521,6 +529,9 @@ u32 RasterizerDeko3D::SamplerSlot(const DkSamplerDescriptor& sampler, bool& writ
 bool RasterizerDeko3D::UpdateTextureDescriptors() {
     MICROPROFILE_SCOPE(Deko3D_UpdateTextureDescriptors);
     const auto wanted = [this](u32 index) -> const DkImageDescriptor* {
+        if (index == NormalMapBinding) {
+            return normal_map.image != nullptr ? &normal_map.descriptor : nullptr;
+        }
         if (index < texture_units.size()) {
             const TextureUnitRefs& refs = texture_units[index];
             return refs.image != nullptr ? &refs.descriptor : nullptr;
@@ -542,6 +553,8 @@ bool RasterizerDeko3D::UpdateTextureDescriptors() {
 
         if (unit < texture_units.size()) {
             binding.sampler_slot = SamplerSlot(texture_units[unit].sampler, written);
+        } else if (unit == NormalMapBinding) {
+            binding.sampler_slot = SamplerSlot(normal_map.sampler, written);
         }
         const DkImageDescriptor& descriptor = *wanted_descriptor;
         if (binding.valid &&
@@ -843,7 +856,11 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
         fs_config.framebuffer.scissor_test_mode.Assign(ScissorMode::Disabled);
     }
     constexpr u64 FragDepthVariantSalt = 0x9e3779b97f4a7c15ULL;
-    const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt);
+    constexpr u64 CustomNormalVariantSalt = 0xc2b2ae3d27d4eb4fULL;
+    Pica::Shader::UserConfig user_config{};
+    user_config.use_custom_normal.Assign(UsesCustomNormal());
+    const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt) ^
+                     (user_config.use_custom_normal ? CustomNormalVariantSalt : 0);
     if (const auto it = fragment_shaders.find(hash); it != fragment_shaders.end()) {
         return it->second ? &*it->second : nullptr;
     }
@@ -861,9 +878,8 @@ const DkShader* RasterizerDeko3D::GetFragmentShader() {
     std::string source = "#version 460\n";
     Pica::Shader::Profile profile = fs_profile;
     profile.depth_from_viewport = depth_from_viewport;
-    source += Pica::Shader::Generator::GLSL::GenerateFragmentShader(fs_config,
-                                                                    Pica::Shader::UserConfig{},
-                                                                    profile);
+    source +=
+        Pica::Shader::Generator::GLSL::GenerateFragmentShader(fs_config, user_config, profile);
     if (shader_worker) {
         shader_worker->Enqueue(ShaderCompiler::Stage::Fragment, hash, std::move(source), name);
         return nullptr;
@@ -879,7 +895,8 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
     namespace Generator = Pica::Shader::Generator;
 
     Generator::PicaVSConfig config{regs, pica.vs_setup};
-    const u64 hash = config.Hash();
+    constexpr u64 AccurateMulVariantSalt = 0x165667b19e3779f9ULL;
+    const u64 hash = config.Hash() ^ (accurate_mul ? AccurateMulVariantSalt : 0);
     if (const auto it = vertex_shaders.find(hash); it != vertex_shaders.end()) {
         return it->second ? &*it->second : nullptr;
     }
@@ -896,7 +913,7 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
     Generator::ExtraVSConfig extra{};
     extra.use_clip_planes = false;
     extra.use_geometry_shader = false;
-    extra.sanitize_mul = false;
+    extra.sanitize_mul = accurate_mul;
     extra.separable_shader = true;
     extra.load_flags.fill(Generator::AttribLoadFlags::Float);
 
@@ -1444,6 +1461,14 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     const bool tex0_cube = texture_units[0].image != nullptr &&
                            regs.texturing.texture0.type ==
                                Pica::TexturingRegs::TextureConfig::TextureCube;
+    // Specialised shaders read the custom normal map where the ubershader has its cube.
+    // Cube
+    const DkResHandle handle6 =
+        !use_uber && UsesCustomNormal()
+            ? dkMakeTextureHandle(unit_bindings[NormalMapBinding].image_slot,
+                                  unit_bindings[NormalMapBinding].sampler_slot)
+        : tex0_cube ? handle0
+                    : dkMakeTextureHandle(NullCubeImageSlot, GenericSampler);
     const std::array<DkResHandle, 7> handles = {
         handle0,
         dkMakeTextureHandle(unit_bindings[1].image_slot, unit_bindings[1].sampler_slot),
@@ -1451,7 +1476,7 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
         dkMakeTextureHandle(LutLfImageSlot, GenericSampler),
         dkMakeTextureHandle(LutRgImageSlot, GenericSampler),
         dkMakeTextureHandle(LutRgbaImageSlot, GenericSampler),
-        tex0_cube ? handle0 : dkMakeTextureHandle(NullCubeImageSlot, GenericSampler),
+        handle6,
     };
     dkCmdBufBindTextures(cb, DkStage_Fragment, 0, handles.data(), handles.size());
     if (shadow_images[0] != nullptr || shadow_rendering) {

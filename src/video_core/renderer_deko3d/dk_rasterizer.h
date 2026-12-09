@@ -102,6 +102,7 @@ private:
 
     /// Returns the specialised fragment shader for the current PICA state.
     const DkShader* GetFragmentShader();
+    [[nodiscard]] bool UsesCustomNormal() const;
     /// Decompiles the current PICA vertex shader to a DKSH.
     const DkShader* GetVertexShader();
     const DkShader* InstallShader(ShaderCompiler::Stage stage, u64 hash,
@@ -190,6 +191,8 @@ private:
         DkSamplerDescriptor sampler{};
     };
     std::array<TextureUnitRefs, 3> texture_units{};
+    // Normal map of a custom material.
+    TextureUnitRefs normal_map{};
     // Shadow texture faces px, nx, py, ny, pz, nz, and the shadow buffer.
     static constexpr u32 NumShadowImages = 7;
     static constexpr u32 ShadowBufferImage = 6;
@@ -258,7 +261,8 @@ private:
         u32 sampler_slot = GenericSampler;
         bool valid = false;
     };
-    std::array<UnitBinding, 3 + NumShadowImages> unit_bindings{};
+    static constexpr u32 NormalMapBinding = 3 + NumShadowImages;
+    std::array<UnitBinding, NormalMapBinding + 1> unit_bindings{};
 
     DkGpuAddr vs_pica_addr = 0;
     DkGpuAddr vs_data_addr = 0;

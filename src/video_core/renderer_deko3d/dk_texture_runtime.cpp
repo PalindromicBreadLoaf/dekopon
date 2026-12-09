@@ -4,11 +4,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstring>
 #include "common/deko3d_name.h"
 #include "common/assert.h"
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
+#include "video_core/custom_textures/custom_format.h"
 #include "video_core/custom_textures/material.h"
 #include "video_core/rasterizer_cache/sampler_params.h"
 #include "video_core/renderer_deko3d/dk_shader_compiler.h"
@@ -64,13 +66,31 @@ constexpr std::array<FormatTuple, 4> DEPTH_TUPLES = {{
 
 constexpr std::array<FormatTuple, 8> CUSTOM_TUPLES = {{
     {DkImageFormat_RGBA8_Unorm, DefaultImageFlags}, // RGBA8
-    {DkImageFormat_RGBA_BC1, DefaultImageFlags},    // BC1
-    {DkImageFormat_RGBA_BC3, DefaultImageFlags},    // BC3
-    {DkImageFormat_None, 0},                        // BC5 (RGTC2, unsupported)
-    {DkImageFormat_RGBA_BC7_Unorm, DefaultImageFlags},  // BC7
-    {DkImageFormat_RGBA_ASTC_4x4, DefaultImageFlags},   // ASTC4
-    {DkImageFormat_RGBA_ASTC_6x6, DefaultImageFlags},   // ASTC6
-    {DkImageFormat_RGBA_ASTC_8x6, DefaultImageFlags},   // ASTC8
+    {DkImageFormat_RGBA_BC1, 0},                    // BC1
+    {DkImageFormat_RGBA_BC3, 0},                    // BC3
+    {DkImageFormat_RG_BC5_Unorm, 0},                // BC5
+    {DkImageFormat_RGBA_BC7_Unorm, 0},              // BC7
+    {DkImageFormat_RGBA_ASTC_4x4, 0},               // ASTC4
+    {DkImageFormat_RGBA_ASTC_6x6, 0},               // ASTC6
+    {DkImageFormat_RGBA_ASTC_8x6, 0},               // ASTC8
+}};
+
+struct BlockInfo {
+    u32 width;
+    u32 height;
+    u32 bytes;
+};
+
+// Indexed like CUSTOM_TUPLES.
+constexpr std::array<BlockInfo, 8> CUSTOM_BLOCKS = {{
+    {1, 1, 4},
+    {4, 4, 8},
+    {4, 4, 16},
+    {4, 4, 16},
+    {4, 4, 16},
+    {4, 4, 16},
+    {6, 6, 16},
+    {8, 6, 16},
 }};
 
 constexpr bool IsColorType(SurfaceType type) {
@@ -81,6 +101,7 @@ u32 BlockHeight(DkImageFormat format) {
     switch (format) {
     case DkImageFormat_RGBA_BC1:
     case DkImageFormat_RGBA_BC3:
+    case DkImageFormat_RG_BC5_Unorm:
     case DkImageFormat_RGBA_BC7_Unorm:
     case DkImageFormat_RGBA_ASTC_4x4:
         return 4;
@@ -352,10 +373,12 @@ TextureRuntime::TextureRuntime(DkDevice device_, DkQueue queue_)
     CreateStaging(upload_buffer, InitialStagingSize);
     download_buffer.cpu_cached = true;
     CreateStaging(download_buffer, InitialStagingSize);
+    filterer = std::make_unique<TextureFilterer>(*this);
 }
 
 TextureRuntime::~TextureRuntime() {
     scheduler->Finish();
+    filterer.reset();
     if (upload_buffer.memblock != nullptr) {
         dkMemBlockDestroy(upload_buffer.memblock);
     }
@@ -683,7 +706,7 @@ bool TextureRuntime::DrawReinterpret(Surface& source, Surface& dest,
 }
 
 void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClear& clear) {
-    if (surface.Image() == nullptr) {
+    if (surface.Image() == nullptr || surface.IsCompressed()) {
         return;
     }
 
@@ -714,7 +737,8 @@ void TextureRuntime::ClearTexture(Surface& surface, const VideoCore::TextureClea
 
 bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
                                   std::span<const VideoCore::TextureCopy> copies) {
-    if (source.Image() == nullptr || dest.Image() == nullptr) {
+    if (source.Image() == nullptr || dest.Image() == nullptr || source.IsCompressed() ||
+        dest.IsCompressed()) {
         return false;
     }
 
@@ -734,7 +758,8 @@ bool TextureRuntime::CopyTextures(Surface& source, Surface& dest,
 
 bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
                                   const VideoCore::TextureBlit& blit) {
-    if (source.Image() == nullptr || dest.Image() == nullptr) {
+    if (source.Image() == nullptr || dest.Image() == nullptr || source.IsCompressed() ||
+        dest.IsCompressed()) {
         return false;
     }
 
@@ -751,17 +776,26 @@ bool TextureRuntime::BlitTextures(Surface& source, Surface& dest,
 }
 
 void TextureRuntime::GenerateMipmaps(Surface& surface) {
-    if (surface.levels <= 1 || surface.Image() == nullptr) {
+    if (surface.image_levels <= 1 || surface.Image() == nullptr) {
+        return;
+    }
+    if (surface.IsCompressed()) {
+        // The 2D engine can't write block formats.
+        if (!surface.has_custom_mips) {
+            surface.sampled_levels = 1;
+            surface.UpdateSampleDescriptor();
+        }
         return;
     }
 
     DkImage* image = surface.Image(true);
     const u32 flags =
         IsColorType(surface.type) ? DkBlitFlag_FilterLinear : DkBlitFlag_FilterNearest;
-    const u32 base_width = surface.GetScaledWidth();
-    const u32 base_height = surface.GetScaledHeight();
+    const u32 base_width = surface.material ? surface.material->width : surface.GetScaledWidth();
+    const u32 base_height =
+        surface.material ? surface.material->height : surface.GetScaledHeight();
 
-    for (u32 level = 1; level < surface.levels; ++level) {
+    for (u32 level = 1; level < surface.image_levels; ++level) {
         DkImageView src_view;
         dkImageViewDefaults(&src_view, image);
         src_view.mipLevelOffset = level - 1;
@@ -791,6 +825,7 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
         return;
     }
 
+    image_levels = levels;
     Alloc(image, allocation, width, height, levels);
     if (res_scale != 1) {
         Alloc(scaled_image, scaled_allocation, GetScaledWidth(), GetScaledHeight(), levels);
@@ -800,13 +835,17 @@ Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceParams& param
 
 Surface::Surface(TextureRuntime& runtime_, const VideoCore::SurfaceBase& surface,
                  const VideoCore::Material* mat)
-    : SurfaceBase{surface, {}}, runtime{&runtime_}, tuple{runtime_.GetFormatTuple(mat->format)} {
+    : SurfaceBase{surface}, runtime{&runtime_}, tuple{runtime_.GetFormatTuple(mat->format)} {
     custom_format = mat->format;
     material = mat;
     if (tuple.format == DkImageFormat_None) {
         return;
     }
-    Alloc(image, allocation, mat->width, mat->height, levels);
+    image_levels = std::min<u32>(levels, std::bit_width(std::max(mat->width, mat->height)));
+    Alloc(image, allocation, mat->width, mat->height, image_levels);
+    if (mat->Map(VideoCore::MapType::Normal)) {
+        Alloc(normal_image, normal_allocation, mat->width, mat->height, image_levels);
+    }
     UpdateSampleDescriptor();
 }
 
@@ -835,7 +874,13 @@ void Surface::UpdateSampleDescriptor() {
     }
     DkImageView view;
     dkImageViewDefaults(&view, Image());
+    view.mipLevelCount = sampled_levels;
     dkImageDescriptorInitialize(&sample_descriptor, &view, false, false);
+    if (normal_image) {
+        dkImageViewDefaults(&view, normal_image.get());
+        view.mipLevelCount = sampled_levels;
+        dkImageDescriptorInitialize(&normal_descriptor, &view, false, false);
+    }
 }
 
 DkImageView Surface::View(bool scaled, u32 level) const noexcept {
@@ -848,7 +893,7 @@ DkImageView Surface::View(bool scaled, u32 level) const noexcept {
 
 void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
                      const VideoCore::StagingData& staging) {
-    if (!image) {
+    if (!image || material) {
         return;
     }
 
@@ -868,18 +913,63 @@ void Surface::Upload(const VideoCore::BufferTextureCopy& upload,
             .src_rect = upload.texture_rect,
             .dst_rect = upload.texture_rect * res_scale,
         };
-        BlitScale(blit, true);
+        const bool is_color = type == SurfaceType::Color || type == SurfaceType::Texture;
+        if (!is_color || !runtime->filterer->Filter(*this, blit)) {
+            BlitScale(blit, true);
+        }
     }
 }
 
 void Surface::UploadCustom(const VideoCore::Material* material_, u32 level) {
-    // TODO: Custom textures
-    LOG_WARNING(Render, DEKO3D_NAME ": custom texture upload is not implemented");
+    const std::size_t format_index = static_cast<std::size_t>(material_->format);
+    if (!image || level >= image_levels || format_index >= CUSTOM_BLOCKS.size()) {
+        return;
+    }
+    const BlockInfo block = CUSTOM_BLOCKS[format_index];
+    const u32 width = material_->width;
+    const u32 height = material_->height;
+    const u32 size = ((width + block.width - 1) / block.width) *
+                     ((height + block.height - 1) / block.height) * block.bytes;
+
+    const auto upload = [&](const DkImage& target, const VideoCore::CustomTexture& texture) {
+        if (texture.data.size() < size) {
+            LOG_ERROR(Render, DEKO3D_NAME ": custom texture {} holds {} bytes, expected {}",
+                      texture.path, texture.data.size(), size);
+            return;
+        }
+        const VideoCore::StagingData staging = runtime->FindStaging(size, true);
+        std::memcpy(staging.mapped.data(), texture.data.data(), size);
+        dkMemBlockFlushCpuCache(runtime->upload_buffer.memblock, staging.offset, staging.size);
+
+        DkImageView view;
+        dkImageViewDefaults(&view, &target);
+        view.mipLevelOffset = level;
+        view.mipLevelCount = 1;
+        const DkImageRect rect = {0, 0, 0, width, height, 1};
+        const DkCopyBuf src = {runtime->upload_buffer.gpu_addr + staging.offset, 0, 0};
+
+        DkCmdBuf cmdbuf = runtime->TransferBegin(GpuWork::Upload);
+        dkCmdBufCopyBufferToImage(cmdbuf, &src, &view, &rect, 0);
+        runtime->TransferEnd();
+    };
+
+    upload(*image, *material_->textures[0]);
+    if (const auto* normal = material_->Map(VideoCore::MapType::Normal); normal && normal_image) {
+        upload(*normal_image, *normal);
+    }
+
+    if (level != 0) {
+        has_custom_mips = true;
+        if (sampled_levels != 0) {
+            sampled_levels = 0;
+            UpdateSampleDescriptor();
+        }
+    }
 }
 
 void Surface::Download(const VideoCore::BufferTextureCopy& download,
                        const VideoCore::StagingData& staging) {
-    if (!image) {
+    if (!image || material) {
         return;
     }
 
@@ -920,6 +1010,9 @@ void Surface::ScaleUp(u32 new_scale, u8) {
     }
 
     res_scale = new_scale;
+    if (material) {
+        return;
+    }
     Alloc(scaled_image, scaled_allocation, GetScaledWidth(), GetScaledHeight(), levels);
     if (!scaled_image) {
         return;
@@ -989,6 +1082,7 @@ Sampler::Sampler(TextureRuntime&, const VideoCore::SamplerParams& params) {
     sampler.minFilter = ToDkFilter(params.min_filter);
     sampler.magFilter = ToDkFilter(params.mag_filter);
     sampler.mipFilter = ToDkMipFilter(params.mip_filter);
+    sampler.maxAnisotropy = static_cast<float>(std::max(params.anisotropy, 1u));
     sampler.wrapMode[0] = ToDkWrapMode(params.wrap_s);
     sampler.wrapMode[1] = ToDkWrapMode(params.wrap_t);
     sampler.wrapMode[2] = DkWrapMode_ClampToEdge;
