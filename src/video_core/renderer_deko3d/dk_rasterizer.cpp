@@ -381,10 +381,14 @@ void RasterizerDeko3D::SyncFixedState() {
     const auto& blending = output_merger.alpha_blending;
     dkBlendStateSetOps(&blend_state, PicaToDk::BlendEquation(blending.blend_equation_rgb),
                        PicaToDk::BlendEquation(blending.blend_equation_a));
+    const auto dest_factor = [](auto factor) {
+        const auto dk_factor = PicaToDk::BlendFunc(factor);
+        return dk_factor == DkBlendFactor_SrcAlphaSaturate ? DkBlendFactor_One : dk_factor;
+    };
     dkBlendStateSetFactors(&blend_state, PicaToDk::BlendFunc(blending.factor_source_rgb),
-                           PicaToDk::BlendFunc(blending.factor_dest_rgb),
+                           dest_factor(blending.factor_dest_rgb),
                            PicaToDk::BlendFunc(blending.factor_source_a),
-                           PicaToDk::BlendFunc(blending.factor_dest_a));
+                           dest_factor(blending.factor_dest_a));
     blend_color = output_merger.blend_const.raw;
 
     const auto& stencil_test = output_merger.stencil_test;
