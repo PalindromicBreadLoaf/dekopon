@@ -242,7 +242,7 @@ void GPU::InvalidateRegion(PAddr addr, u32 size) {
     impl->pending_invalidate_start = addr;
     impl->pending_invalidate_end = end;
     impl->has_pending_invalidate = true;
-    if (impl->strict_sync) {
+    if (impl->strict_sync || impl->rasterizer->MayHaveDirtyData(addr, size)) {
         SyncGpuThread();
     }
 }
@@ -367,12 +367,17 @@ Result GPU::Execute(const Service::GSP::Command& command) {
         // Write to the memory fill GPU registers.
         // If both buffers are set GSP dispatches PSC0 only.
         const bool has_both_bufs = params.start1 != 0 && params.start2 != 0;
+        bool fills_guest_ram = false;
+        const auto note_target = [&fills_guest_ram](PAddr address) {
+            fills_guest_ram |= address < Memory::VRAM_PADDR || address >= Memory::VRAM_PADDR_END;
+        };
         if (params.start1 != 0) {
             const auto start = translate(params.start1, params.end1);
             if (!start) {
                 result = ResultInvalidGpuBuffer;
                 break;
             }
+            note_target(*start);
             memfill[0].address_start = *start >> 3;
             memfill[0].address_end = (*start + params.end1 - params.start1) >> 3;
             memfill[0].value_32bit = params.value1;
@@ -392,6 +397,7 @@ Result GPU::Execute(const Service::GSP::Command& command) {
                 result = ResultInvalidGpuBuffer;
                 break;
             }
+            note_target(*start);
             memfill[1].address_start = *start >> 3;
             memfill[1].address_end = (*start + params.end2 - params.start2) >> 3;
             memfill[1].value_32bit = params.value2;
@@ -405,7 +411,7 @@ Result GPU::Execute(const Service::GSP::Command& command) {
             }
             memfill[1].trigger.Assign(0);
         }
-        if (impl->strict_sync) {
+        if (impl->strict_sync || fills_guest_ram) {
             SyncGpuThread();
         }
         break;

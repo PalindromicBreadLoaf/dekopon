@@ -42,7 +42,7 @@ std::vector<ShaderWorker::Result> ShaderWorker::Collect() {
 
 void ShaderWorker::Run() {
     Common::SetCurrentThreadName(DEKO3D_NAME ":ShaderWorker");
-    Common::Horizon::PinGraphicsSupportThread();
+    Common::Horizon::PinShaderWorkerThread();
     while (true) {
         Job job;
         {

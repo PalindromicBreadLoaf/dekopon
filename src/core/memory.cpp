@@ -1412,8 +1412,9 @@ void MemorySystem::RasterizerMarkRegionCached(PAddr start, u32 size, bool cached
                         }
                         break;
                     }
-                    default:
-                        UNREACHABLE();
+                    case PageType::Memory:
+                    case PageType::MemoryWatchpoint:
+                        break;
                     }
                 }
 
