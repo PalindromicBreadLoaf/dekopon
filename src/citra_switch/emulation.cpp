@@ -16,6 +16,7 @@
 #include "citra_switch/applets/swkbd.h"
 #include "citra_switch/config.h"
 #include "citra_switch/emu_window.h"
+#include "citra_switch/horizon_heap.h"
 #include "common/file_util.h"
 #include "common/horizon_meminfo.h"
 #include "common/horizon_boost.h"
@@ -357,6 +358,13 @@ bool BootRom(const std::string& rom_arg) {
 
     LOG_INFO(Frontend, "Booting ROM {} ({} MiB of heap in use)", path,
              Common::GetHorizonHeapInUse() >> 20);
+#ifdef __SWITCH__
+    if (const std::size_t unusable = GetUnusableHeapBytes()) {
+        LOG_WARNING(Frontend,
+                    "{} MiB of heap is still held by earlier homebrew.",
+                    unusable >> 20);
+    }
+#endif
 
     s_load_ok = false;
     s_artic_disconnected = false;

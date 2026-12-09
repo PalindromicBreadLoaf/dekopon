@@ -29,6 +29,8 @@ add_executable(citra_switch
     emulation.cpp
     bench.cpp
     bench.h
+    horizon_heap.cpp
+    horizon_heap.h
     horizon_sampler.cpp
     horizon_sampler.h
     horizon_sys_stubs.cpp
@@ -61,6 +63,8 @@ add_executable(citra_switch
     updater.cpp
     updater.h
 )
+
+target_link_options(citra_switch PRIVATE -Wl,--wrap=abort)
 
 if (NOT ENABLE_VULKAN OR OUNCE)
     target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
