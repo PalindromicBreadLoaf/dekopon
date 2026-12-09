@@ -281,6 +281,10 @@ void GPU::UpdateCurrentFramebufferLayout(bool is_portrait_mode) {
     }
 }
 
+bool GPU::HasPendingAsyncWork() const {
+    return impl->gpu_thread && !impl->gpu_thread->IsIdle();
+}
+
 void GPU::SyncGpuThread() {
     if (!impl->gpu_thread || impl->gpu_thread->IsCurrent()) {
         return;

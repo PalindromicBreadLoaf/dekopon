@@ -316,6 +316,14 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             cpu_core->GetTimer().Advance();
             cpu_core->PrepareReschedule();
             kernel->GetThreadManager(cpu_core->GetID()).Reschedule();
+            // CPU needs to wait on GPU here otherwise GPU work could be delivered late
+            if (gpu && gpu->HasPendingAsyncWork() &&
+                kernel->GetCurrentThreadManager().GetCurrentThread() == nullptr) {
+                gpu->WaitIdle();
+                cpu_core->GetTimer().Advance();
+                cpu_core->PrepareReschedule();
+                kernel->GetThreadManager(cpu_core->GetID()).Reschedule();
+            }
             max_slice = std::min(max_slice, cpu_core->GetTimer().GetMaxSliceLength());
         }
         for (auto& cpu_core : cpu_cores) {

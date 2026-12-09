@@ -71,6 +71,7 @@ public:
 
     /// Waits until all queued GPU work has completed.
     void WaitIdle();
+    [[nodiscard]] bool HasPendingAsyncWork() const;
 
     /// Presents the current renderer output.
     void SwapBuffers();
