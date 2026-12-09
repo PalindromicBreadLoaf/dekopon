@@ -4,6 +4,7 @@
 
 #include <csignal>
 #include <cstring>
+#include <new>
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/optimization_flags.h>
 #include "common/assert.h"
@@ -468,8 +469,24 @@ std::unique_ptr<Dynarmic::A32::Jit> ARM_Dynarmic::MakeJit() {
     config.global_monitor = &exclusive_monitor.monitor;
 
 #ifdef __SWITCH__
-    config.code_cache_size = 48 * 1024 * 1024;
+    constexpr std::size_t MiB = 1024 * 1024;
+    if (!current_page_table) {
+        config.code_cache_size = 8 * MiB;
+    } else {
+        config.code_cache_size = (GetID() == 0 ? 128 : 48) * MiB;
+    }
     config.code_cache_full_callback = [this] { OnCacheDrop(); };
+    config.reuse_invalidated_blocks = true;
+
+    if (config.code_cache_size > 48 * MiB) {
+        try {
+            return std::make_unique<Dynarmic::A32::Jit>(config);
+        } catch (const std::bad_alloc&) {
+            LOG_WARNING(Core_ARM11, "Not enough memory for a {} MiB code cache.",
+                        config.code_cache_size / MiB);
+            config.code_cache_size = 48 * MiB;
+        }
+    }
 #endif
 
     return std::make_unique<Dynarmic::A32::Jit>(config);
