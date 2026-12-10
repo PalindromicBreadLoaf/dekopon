@@ -37,22 +37,31 @@ void Source::MixInto(QuadFrame32& dest, std::size_t intermediate_mix_id) {
     const std::array<float, 4>& ramp_start = state.gain_ramp_start.at(intermediate_mix_id);
     constexpr float ramp_scale = 1.0f / static_cast<float>(samples_per_frame - 1);
 
-    for (std::size_t samplei = 0; samplei < samples_per_frame; samplei++) {
-        const float progress = static_cast<float>(samplei) * ramp_scale;
-        const float gain0 =
-            ramp_active ? ramp_start[0] + (gains[0] - ramp_start[0]) * progress : gains[0];
-        const float gain1 =
-            ramp_active ? ramp_start[1] + (gains[1] - ramp_start[1]) * progress : gains[1];
-        const float gain2 =
-            ramp_active ? ramp_start[2] + (gains[2] - ramp_start[2]) * progress : gains[2];
-        const float gain3 =
-            ramp_active ? ramp_start[3] + (gains[3] - ramp_start[3]) * progress : gains[3];
+    if (ramp_active) {
+        for (std::size_t samplei = 0; samplei < samples_per_frame; samplei++) {
+            const float progress = static_cast<float>(samplei) * ramp_scale;
+            const float gain0 = ramp_start[0] + (gains[0] - ramp_start[0]) * progress;
+            const float gain1 = ramp_start[1] + (gains[1] - ramp_start[1]) * progress;
+            const float gain2 = ramp_start[2] + (gains[2] - ramp_start[2]) * progress;
+            const float gain3 = ramp_start[3] + (gains[3] - ramp_start[3]) * progress;
 
-        // Conversion from stereo (current_frame) to quadraphonic (dest) occurs here.
-        dest[samplei][0] += static_cast<s32>(gain0 * current_frame[samplei][0]);
-        dest[samplei][1] += static_cast<s32>(gain1 * current_frame[samplei][1]);
-        dest[samplei][2] += static_cast<s32>(gain2 * current_frame[samplei][0]);
-        dest[samplei][3] += static_cast<s32>(gain3 * current_frame[samplei][1]);
+            // Conversion from stereo (current_frame) to quadraphonic (dest) occurs here.
+            dest[samplei][0] += static_cast<s32>(gain0 * current_frame[samplei][0]);
+            dest[samplei][1] += static_cast<s32>(gain1 * current_frame[samplei][1]);
+            dest[samplei][2] += static_cast<s32>(gain2 * current_frame[samplei][0]);
+            dest[samplei][3] += static_cast<s32>(gain3 * current_frame[samplei][1]);
+        }
+    } else {
+        const float gain0 = gains[0];
+        const float gain1 = gains[1];
+        const float gain2 = gains[2];
+        const float gain3 = gains[3];
+        for (std::size_t samplei = 0; samplei < samples_per_frame; samplei++) {
+            dest[samplei][0] += static_cast<s32>(gain0 * current_frame[samplei][0]);
+            dest[samplei][1] += static_cast<s32>(gain1 * current_frame[samplei][1]);
+            dest[samplei][2] += static_cast<s32>(gain2 * current_frame[samplei][0]);
+            dest[samplei][3] += static_cast<s32>(gain3 * current_frame[samplei][1]);
+        }
     }
 
     if (ramp_active) {

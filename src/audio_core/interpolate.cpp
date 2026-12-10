@@ -23,7 +23,10 @@ static void StepOverSamples(State& state, StereoBuffer16& input, float rate, Ste
     if (input.empty())
         return;
 
-    input.insert(input.begin(), {state.xn2, state.xn1});
+    const auto sample = [&](std::size_t i) -> const std::array<s16, 2>& {
+        return i == 0 ? state.xn2 : i == 1 ? state.xn1 : input[i - 2];
+    };
+    const std::size_t extended_size = input.size() + 2;
 
     const u64 step_size = static_cast<u64>(rate * scale_factor);
     u64 fposition = state.fposition;
@@ -32,22 +35,24 @@ static void StepOverSamples(State& state, StereoBuffer16& input, float rate, Ste
     while (outputi < output.size()) {
         inputi = static_cast<std::size_t>(fposition / scale_factor);
 
-        if (inputi + 2 >= input.size()) {
-            inputi = input.size() - 2;
+        if (inputi + 2 >= extended_size) {
+            inputi = extended_size - 2;
             break;
         }
 
         u64 fraction = fposition & scale_mask;
-        output[outputi++] = fn(fraction, input[inputi], input[inputi + 1], input[inputi + 2]);
+        output[outputi++] = fn(fraction, sample(inputi), sample(inputi + 1), sample(inputi + 2));
 
         fposition += step_size;
     }
 
-    state.xn2 = input[inputi];
-    state.xn1 = input[inputi + 1];
+    const std::array<s16, 2> new_xn2 = sample(inputi);
+    const std::array<s16, 2> new_xn1 = sample(inputi + 1);
+    state.xn2 = new_xn2;
+    state.xn1 = new_xn1;
     state.fposition = fposition - inputi * scale_factor;
 
-    input.erase(input.begin(), std::next(input.begin(), inputi + 2));
+    input.erase(input.begin(), std::next(input.begin(), inputi));
 }
 
 void None(State& state, StereoBuffer16& input, float rate, StereoFrame16& output,
