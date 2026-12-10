@@ -42,6 +42,10 @@ void OpenQuickMenu();
 void CloseQuickMenu();
 void ToggleQuickMenu();
 
+// Saves or loads the state slot picked on the quick menu's home page.
+void QuickSaveState();
+void QuickLoadState();
+
 // Applies one navigation frame, updates the live settings, and repaints the overlay.
 QuickMenuAction UpdateQuickMenu(const QuickMenuNav& nav);
 

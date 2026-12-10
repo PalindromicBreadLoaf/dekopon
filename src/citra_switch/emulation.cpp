@@ -522,6 +522,15 @@ void CycleScreenLayout() {
     }
 }
 
+void SetFastForward(bool enabled) {
+    if (enabled) {
+        Settings::temporary_frame_limit = Settings::values.turbo_limit.GetValue();
+        Settings::is_temporary_frame_limit = true;
+    } else {
+        Settings::ResetTemporaryFrameLimit();
+    }
+}
+
 void ToggleSwapScreens() {
     auto& system = Core::System::GetInstance();
     if (!system.IsPoweredOn()) {

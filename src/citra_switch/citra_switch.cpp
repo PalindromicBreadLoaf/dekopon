@@ -35,7 +35,7 @@ size_t __nx_heap_size = 0;
 
 namespace {
 
-constexpr std::array<std::pair<u64, SwitchFrontend::InputButton>, 16> button_map{{
+constexpr std::array<std::pair<u64, SwitchFrontend::InputButton>, 20> button_map{{
     {HidNpadButton_A, SwitchFrontend::InputButton::A},
     {HidNpadButton_B, SwitchFrontend::InputButton::B},
     {HidNpadButton_X, SwitchFrontend::InputButton::X},
@@ -52,6 +52,10 @@ constexpr std::array<std::pair<u64, SwitchFrontend::InputButton>, 16> button_map
     {HidNpadButton_ZR, SwitchFrontend::InputButton::ZR},
     {HidNpadButton_StickL, SwitchFrontend::InputButton::L3},
     {HidNpadButton_StickR, SwitchFrontend::InputButton::R3},
+    {HidNpadButton_StickRUp, SwitchFrontend::InputButton::RStickUp},
+    {HidNpadButton_StickRDown, SwitchFrontend::InputButton::RStickDown},
+    {HidNpadButton_StickRLeft, SwitchFrontend::InputButton::RStickLeft},
+    {HidNpadButton_StickRRight, SwitchFrontend::InputButton::RStickRight},
 }};
 
 constexpr std::size_t kHandheldSensor = 0;
@@ -223,6 +227,7 @@ void RunGame(PadState& pad, const std::string& rom) {
         u64 prev_held = 0;
         u64 prev_input = 0;
         bool prev_menu_open = false;
+        bool prev_fast_forward = false;
         u64 suppressed_input = 0;
         u64 chord_wait_buttons = 0;
         u64 chord_wait_tick = 0;
@@ -345,6 +350,25 @@ void RunGame(PadState& pad, const std::string& rom) {
                 if ((input_pressed & ButtonMask(GetMapping(MappableControl::SwapScreens))) != 0) {
                     SwitchFrontend::ToggleSwapScreens();
                 }
+                if ((input_pressed & ButtonMask(GetMapping(MappableControl::QuickSave))) != 0) {
+                    SwitchFrontend::QuickSaveState();
+                }
+                if ((input_pressed & ButtonMask(GetMapping(MappableControl::QuickLoad))) != 0) {
+                    SwitchFrontend::QuickLoadState();
+                }
+                if ((input_pressed & ButtonMask(GetMapping(MappableControl::OpenQuickMenu))) !=
+                    0) {
+                    SwitchFrontend::OpenQuickMenu();
+                }
+            }
+
+            const bool fast_forward =
+                !menu_open &&
+                (state.buttons & SwitchFrontend::ButtonMask(SwitchFrontend::GetMapping(
+                                     SwitchFrontend::MappableControl::FastForward))) != 0;
+            if (fast_forward != prev_fast_forward) {
+                SwitchFrontend::SetFastForward(fast_forward);
+                prev_fast_forward = fast_forward;
             }
 
             SwitchFrontend::UpdateRealAmiibo();
@@ -357,6 +381,7 @@ void RunGame(PadState& pad, const std::string& rom) {
             // The async GPU thread shares core 0 with this loop.
             svcSleepThread(4'000'000);
         }
+        SwitchFrontend::SetFastForward(false);
         SwitchFrontend::EndRealAmiibo();
         SwitchFrontend::ShutdownProfileCapture();
         SwitchFrontend::StopRom();

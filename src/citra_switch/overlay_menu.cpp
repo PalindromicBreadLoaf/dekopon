@@ -750,6 +750,23 @@ void CloseQuickMenu() {
     }
 }
 
+void QuickSaveState() {
+    const auto slot = static_cast<unsigned int>(s_home_slot);
+    if (!RequestSaveState(slot)) {
+        VideoCore::PostOverlayToast("No game is running");
+    }
+}
+
+void QuickLoadState() {
+    const auto slot = static_cast<unsigned int>(s_home_slot);
+    RefreshSaveStates();
+    if (s_slot_status[slot].empty()) {
+        VideoCore::PostOverlayToast(SaveStateSlotName(slot) + " is empty");
+    } else if (!RequestLoadState(slot)) {
+        VideoCore::PostOverlayToast("No game is running");
+    }
+}
+
 void ToggleQuickMenu() {
     if (IsQuickMenuOpen()) {
         CloseQuickMenu();

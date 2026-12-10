@@ -196,6 +196,8 @@ void StepScreenLayout(int delta);
 // Swaps which 3DS screen occupies which slot of the current arrangement.
 void ToggleSwapScreens();
 
+void SetFastForward(bool enabled);
+
 // Stretches either single-screen layout to fill the entire display.
 bool IsFullscreenStretchEnabled();
 void SetFullscreenStretchEnabled(bool enabled);

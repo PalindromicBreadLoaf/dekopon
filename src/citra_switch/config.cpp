@@ -297,7 +297,7 @@ private:
             out += "# Controller remapping, editable from Settings > Controls.\n";
             out += "# Controls are stored by index, like so:\n";
             out += "#   0:A 1:B 2:X 3:Y 4:Up 5:Down 6:Left 7:Right 8:L 9:R 10:+ 11:- 12:ZL 13:ZR\n";
-            out += "#   14:L3 15:R3 16 leaves the control unbound.\n";
+            out += "#   14:L3 15:R3 16 is unbound,\n#   17:RStick Up 18:RStick Down 19:RStick Left 20:RStick Right.\n";
             for (int i = 0; i < SwitchFrontend::NumMappableControls; ++i) {
                 const auto control = static_cast<SwitchFrontend::MappableControl>(i);
                 out += std::string{SwitchFrontend::ControlConfigKey(control)} + " = " +

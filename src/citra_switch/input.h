@@ -27,12 +27,13 @@ enum class InputButton : std::uint8_t {
     L3,
     R3,
     None,
+    RStickUp,
+    RStickDown,
+    RStickLeft,
+    RStickRight,
 };
 
-// The number of physical buttons the user can bind a control to.
-inline constexpr int NumPhysicalButtons = static_cast<int>(InputButton::R3) + 1;
-
-inline constexpr int NumBindingChoices = NumPhysicalButtons + 1;
+inline constexpr int NumBindingChoices = static_cast<int>(InputButton::RStickRight) + 1;
 
 // A control the player can remap.
 enum class MappableControl : std::uint8_t {
@@ -54,6 +55,10 @@ enum class MappableControl : std::uint8_t {
     CycleLayout,
     TouchTap,
     SwapScreens,
+    QuickSave,
+    QuickLoad,
+    OpenQuickMenu,
+    FastForward,
     Count,
 };
 

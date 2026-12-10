@@ -91,8 +91,12 @@ constexpr std::array<InputButton, NumMappableControls> kDefaultMapping{{
     InputButton::L3, // TogglePointer
     InputButton::R3, // CycleLayout
     InputButton::ZR, // TouchTap
-    // The player can set this one since I don't know what to map it to.
+    // The player can set these since I don't know what to map them to.
     InputButton::None, // SwapScreens
+    InputButton::None, // QuickSave
+    InputButton::None, // QuickLoad
+    InputButton::None, // OpenQuickMenu
+    InputButton::None, // FastForward
 }};
 
 // Seeds the mappings with their defaults at static-init time, before the config is loaded.
@@ -156,7 +160,7 @@ class SwitchButtonFactory final : public Input::Factory<Input::ButtonDevice> {
 public:
     std::unique_ptr<Input::ButtonDevice> Create(const Common::ParamPackage& params) override {
         const int button =
-            std::clamp(params.Get("button", 0), 0, static_cast<int>(InputButton::None));
+            std::clamp(params.Get("button", 0), 0, NumBindingChoices - 1);
         return std::make_unique<SwitchButton>(static_cast<InputButton>(button));
     }
 };
@@ -340,6 +344,14 @@ const char* ControlName(MappableControl control) {
         return "Touch Tap (pointer mode)";
     case MappableControl::SwapScreens:
         return "Swap Screens";
+    case MappableControl::QuickSave:
+        return "Quick Save";
+    case MappableControl::QuickLoad:
+        return "Quick Load";
+    case MappableControl::OpenQuickMenu:
+        return "Open Quick Menu";
+    case MappableControl::FastForward:
+        return "Fast Forward (hold)";
     case MappableControl::Count:
         break;
     }
@@ -382,6 +394,14 @@ const char* PhysicalButtonName(InputButton button) {
         return "R3 (Right Stick)";
     case InputButton::None:
         return "Unbound";
+    case InputButton::RStickUp:
+        return "Right Stick Up";
+    case InputButton::RStickDown:
+        return "Right Stick Down";
+    case InputButton::RStickLeft:
+        return "Right Stick Left";
+    case InputButton::RStickRight:
+        return "Right Stick Right";
     }
     return "";
 }
@@ -424,6 +444,14 @@ const char* ControlConfigKey(MappableControl control) {
         return "map_touch_tap";
     case MappableControl::SwapScreens:
         return "map_swap_screens";
+    case MappableControl::QuickSave:
+        return "map_quick_save";
+    case MappableControl::QuickLoad:
+        return "map_quick_load";
+    case MappableControl::OpenQuickMenu:
+        return "map_open_quick_menu";
+    case MappableControl::FastForward:
+        return "map_fast_forward";
     case MappableControl::Count:
         break;
     }
