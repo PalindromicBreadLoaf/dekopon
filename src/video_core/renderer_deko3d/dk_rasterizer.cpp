@@ -13,6 +13,7 @@
 #include <vector>
 #include <fmt/format.h>
 #include "common/deko3d_name.h"
+#include "common/hash.h"
 #include "common/horizon_profiling.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
@@ -1025,25 +1026,25 @@ bool RasterizerDeko3D::SetupVertexArray() {
         const u64 key = (u64{data_addr} << 32) | data_size;
         VertexCopy& copy = vertex_copies[(key * 0x9E3779B97F4A7C15ull) >> 56];
         u32 buffer_offset = 0;
-        if (copy.key == key && copy.epoch == vertex_epoch &&
+        const auto src_ref = memory.GetPhysicalRef(data_addr);
+        if (!src_ref || src_ref.GetSize() < data_size) {
+            return false;
+        }
+        const u64 hash = Common::ComputeHash64(src_ref.GetPtr(), data_size);
+        if (copy.key == key && copy.epoch == vertex_epoch && copy.hash == hash &&
             !res_cache.MayHaveDirtyData(data_addr, data_size)) {
             static Common::HorizonProfiling::Counter reuses{"dk.vertex_reuses"};
             reuses.Add();
             buffer_offset = copy.offset;
         } else {
             res_cache.FlushRegion(data_addr, data_size);
-
-            const auto src_ref = memory.GetPhysicalRef(data_addr);
-            if (!src_ref || src_ref.GetSize() < data_size) {
-                return false;
-            }
-
             u8* dst = MapStream(stream_buffer, data_size, 4, buffer_offset);
             if (dst == nullptr) {
                 return false;
             }
             std::memcpy(dst, src_ref.GetPtr(), data_size);
-            copy = {key, vertex_epoch, buffer_offset};
+            copy = {key, vertex_epoch, buffer_offset,
+                    Common::ComputeHash64(src_ref.GetPtr(), data_size)};
         }
 
         accel_buffers[binding] = {loader.byte_count, 0};

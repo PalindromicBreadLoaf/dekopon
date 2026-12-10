@@ -213,6 +213,7 @@ private:
         u64 key;
         u32 epoch;
         u32 offset;
+        u64 hash;
     };
     std::array<VertexCopy, 256> vertex_copies{};
     u32 vertex_epoch = 1;
