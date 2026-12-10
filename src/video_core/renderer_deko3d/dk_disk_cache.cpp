@@ -15,7 +15,7 @@ namespace Deko3D {
 namespace {
 
 constexpr u32 Magic = 0x3143'4B44; // "DKC1"
-constexpr u32 FormatVersion = 4;
+constexpr u32 FormatVersion = 5;
 // Far beyond any real shader; a larger size means the record is corrupt.
 constexpr u32 MaxBlobSize = 1u << 20;
 

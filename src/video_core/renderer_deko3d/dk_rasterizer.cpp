@@ -932,6 +932,12 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
 
     const std::string name = fmt::format("vs_{:016x}", hash);
     std::string source = "#version 460\n" + body;
+    if (const auto block = source.find("    vec4 gl_Position;\n};"); block != std::string::npos) {
+        source.insert(block + 22, "    float gl_ClipDistance[8];\n");
+        if (const auto end = source.rfind('}'); end != std::string::npos) {
+            source.insert(end, "    for (int i = 0; i < 8; ++i) {\n        gl_ClipDistance[i] = 0.0;\n    }\n");
+        }
+    }
     if (shader_worker) {
         shader_worker->Enqueue(ShaderCompiler::Stage::Vertex, hash, std::move(source), name);
         return nullptr;
@@ -1271,7 +1277,8 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
     if (use_uber) {
         // Unnormalized: the ubershader reads the TEV multipliers from the raw scale bits.
         const Pica::Shader::FSConfig fs_config{regs, false};
-        const FSConfigUniformData fs_config_data = BuildFSConfigUniform(fs_config);
+        FSConfigUniformData fs_config_data = BuildFSConfigUniform(fs_config);
+        fs_config_data.depth_from_viewport = depth_from_viewport ? 1u : 0u;
         u32 offset = 0;
         u8* const ptr = MapStream(uniform_buffer,
                                   AlignUp(sizeof(fs_config_data), DK_UNIFORM_BUF_ALIGNMENT),

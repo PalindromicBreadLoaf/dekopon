@@ -33,7 +33,7 @@ layout (binding = 1, std140) uniform vs_data {
 
 out gl_PerVertex {
     vec4 gl_Position;
-    float gl_ClipDistance[2];
+    float gl_ClipDistance[8];
 };
 
 const vec2 EPSILON_Z = vec2(0.000001f, -1.00001f);
@@ -70,5 +70,8 @@ void main() {
         gl_ClipDistance[1] = dot(clip_coef, vtx_pos);
     } else {
         gl_ClipDistance[1] = 0.0;
+    }
+    for (int i = 2; i < 8; ++i) {
+        gl_ClipDistance[i] = 0.0;
     }
 }

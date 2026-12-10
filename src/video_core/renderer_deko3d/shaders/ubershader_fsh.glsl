@@ -74,7 +74,7 @@ layout (binding = 0, std140) uniform fs_config {
     uint cfg_lighting;              // LightConfig.raw
     uint cfg_proctex_enable;
     uint cfg_tex_border;            // 3 units x (enable_s | enable_t << 1)
-    uint cfg_pad0;
+    uint cfg_depth_from_viewport;
     uvec4 cfg_tev[NUM_TEV_STAGES];  // x=sources y=modifiers z=ops w=scales
     uvec4 cfg_light[2];             // 8 packed Light.raw words
     uvec4 cfg_lut_raw[2];           // 7 packed LutConfig.raw words (d0,d1,sp,fr,rr,rg,rb)
@@ -660,7 +660,9 @@ void main() {
         g_combiner_output.rgb = mix(fog_color.rgb, g_combiner_output.rgb, fog_factor);
     }
 
-    gl_FragDepth = g_depth;
+    if (cfg_depth_from_viewport == 0u || cfg_depthmap_enable == 1u) {
+        gl_FragDepth = g_depth;
+    }
     g_combiner_output = byteround(g_combiner_output);
     color = g_combiner_output;
 }
