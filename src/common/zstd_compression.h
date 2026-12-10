@@ -8,7 +8,10 @@
 
 #pragma once
 
+#include <functional>
+#include <memory>
 #include <span>
+#include <streambuf>
 #include <unordered_map>
 #include <vector>
 
@@ -56,6 +59,40 @@ namespace Common::Compression {
  * @return the decompressed data.
  */
 [[nodiscard]] std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed);
+
+/// An output stream buffer that compresses what is written to it with Zstandard and hands the
+/// result to `sink` in chunks.
+class ZstdOutStreamBuf final : public std::streambuf {
+public:
+    using Sink = std::function<bool(const u8* data, std::size_t size)>;
+
+    explicit ZstdOutStreamBuf(Sink sink, s32 compression_level = 3);
+    ~ZstdOutStreamBuf() override;
+
+    [[nodiscard]] bool Finish();
+
+private:
+    int_type overflow(int_type ch) override;
+    int sync() override;
+    bool Flush(bool end_frame);
+
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
+
+class ZstdInStreamBuf final : public std::streambuf {
+public:
+    using Source = std::function<std::size_t(u8* data, std::size_t size)>;
+
+    explicit ZstdInStreamBuf(Source source);
+    ~ZstdInStreamBuf() override;
+
+private:
+    int_type underflow() override;
+
+    struct Impl;
+    std::unique_ptr<Impl> impl;
+};
 
 } // namespace Common::Compression
 

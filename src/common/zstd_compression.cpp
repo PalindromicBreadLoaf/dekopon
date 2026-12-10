@@ -87,6 +87,119 @@ std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed) {
     return decompressed;
 }
 
+constexpr std::size_t StreamChunkSize = 256 * 1024;
+
+struct ZstdOutStreamBuf::Impl {
+    Sink sink;
+    ZSTD_CCtx* ctx{};
+    std::vector<char> staging = std::vector<char>(StreamChunkSize);
+    std::vector<u8> out = std::vector<u8>(ZSTD_CStreamOutSize());
+    bool failed{};
+};
+
+ZstdOutStreamBuf::ZstdOutStreamBuf(Sink sink, s32 compression_level)
+    : impl{std::make_unique<Impl>()} {
+    impl->sink = std::move(sink);
+    impl->ctx = ZSTD_createCCtx();
+    if (impl->ctx == nullptr) {
+        impl->failed = true;
+        return;
+    }
+    compression_level = std::clamp(compression_level, ZSTD_minCLevel(), ZSTD_maxCLevel());
+    ZSTD_CCtx_setParameter(impl->ctx, ZSTD_c_compressionLevel, compression_level);
+    setp(impl->staging.data(), impl->staging.data() + impl->staging.size());
+}
+
+ZstdOutStreamBuf::~ZstdOutStreamBuf() {
+    ZSTD_freeCCtx(impl->ctx);
+}
+
+bool ZstdOutStreamBuf::Flush(bool end_frame) {
+    if (impl->failed) {
+        return false;
+    }
+    ZSTD_inBuffer in{pbase(), static_cast<std::size_t>(pptr() - pbase()), 0};
+    const ZSTD_EndDirective mode = end_frame ? ZSTD_e_end : ZSTD_e_continue;
+    std::size_t remaining;
+    do {
+        ZSTD_outBuffer out{impl->out.data(), impl->out.size(), 0};
+        remaining = ZSTD_compressStream2(impl->ctx, &out, &in, mode);
+        if (ZSTD_isError(remaining) || (out.pos != 0 && !impl->sink(impl->out.data(), out.pos))) {
+            impl->failed = true;
+            return false;
+        }
+    } while (end_frame ? remaining != 0 : in.pos < in.size);
+    setp(impl->staging.data(), impl->staging.data() + impl->staging.size());
+    return true;
+}
+
+ZstdOutStreamBuf::int_type ZstdOutStreamBuf::overflow(int_type ch) {
+    if (!Flush(false)) {
+        return traits_type::eof();
+    }
+    if (!traits_type::eq_int_type(ch, traits_type::eof())) {
+        *pptr() = traits_type::to_char_type(ch);
+        pbump(1);
+    }
+    return traits_type::not_eof(ch);
+}
+
+int ZstdOutStreamBuf::sync() {
+    return Flush(false) ? 0 : -1;
+}
+
+bool ZstdOutStreamBuf::Finish() {
+    return Flush(true);
+}
+
+struct ZstdInStreamBuf::Impl {
+    Source source;
+    ZSTD_DCtx* ctx{};
+    std::vector<u8> in = std::vector<u8>(StreamChunkSize);
+    std::vector<char> out = std::vector<char>(StreamChunkSize);
+    ZSTD_inBuffer in_view{};
+    bool eof{};
+};
+
+ZstdInStreamBuf::ZstdInStreamBuf(Source source) : impl{std::make_unique<Impl>()} {
+    impl->source = std::move(source);
+    impl->ctx = ZSTD_createDCtx();
+}
+
+ZstdInStreamBuf::~ZstdInStreamBuf() {
+    ZSTD_freeDCtx(impl->ctx);
+}
+
+ZstdInStreamBuf::int_type ZstdInStreamBuf::underflow() {
+    if (gptr() < egptr()) {
+        return traits_type::to_int_type(*gptr());
+    }
+    if (impl->ctx == nullptr) {
+        return traits_type::eof();
+    }
+    ZSTD_outBuffer out{impl->out.data(), impl->out.size(), 0};
+    while (out.pos == 0) {
+        if (impl->in_view.pos == impl->in_view.size) {
+            if (impl->eof) {
+                return traits_type::eof();
+            }
+            const std::size_t read = impl->source(impl->in.data(), impl->in.size());
+            impl->eof = read == 0;
+            impl->in_view = {impl->in.data(), read, 0};
+            if (impl->eof) {
+                return traits_type::eof();
+            }
+        }
+        const std::size_t result = ZSTD_decompressStream(impl->ctx, &out, &impl->in_view);
+        if (ZSTD_isError(result)) {
+            LOG_ERROR(Common, "Error decompressing ZSTD stream: {}", ZSTD_getErrorName(result));
+            return traits_type::eof();
+        }
+    }
+    setg(impl->out.data(), impl->out.data(), impl->out.data() + out.pos);
+    return traits_type::to_int_type(*gptr());
+}
+
 } // namespace Common::Compression
 
 namespace FileUtil {
