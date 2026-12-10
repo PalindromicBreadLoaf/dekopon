@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "common/settings.h"
 #include "core/frontend/framebuffer_layout.h"
 #include "video_core/overlay.h"
 #include "video_core/overlay_geometry.h"
@@ -136,7 +137,7 @@ OverlayGeometry LabelOverlay(std::vector<float>&& verts, u32 box_vertices, u32 g
 }
 } // namespace
 
-OverlayGeometry BuildFpsOverlay(const Layout::FramebufferLayout& layout, float game_fps) {
+static OverlayGeometry BuildFpsOverlayForEye(const Layout::FramebufferLayout& layout, float game_fps) {
     char text[16];
     const int fps = std::clamp(static_cast<int>(std::lround(game_fps)), 0, 999);
     std::snprintf(text, sizeof(text), "FPS %d", fps);
@@ -182,7 +183,7 @@ OverlayGeometry BuildFpsOverlay(const Layout::FramebufferLayout& layout, float g
     return LabelOverlay(std::move(verts), box_vertices, glyph_vertices, box_color, text_color);
 }
 
-OverlayGeometry BuildShaderNoticeOverlay(const Layout::FramebufferLayout& layout, u32 pending) {
+static OverlayGeometry BuildShaderNoticeOverlayForEye(const Layout::FramebufferLayout& layout, u32 pending) {
     char text[32];
     if (pending > 0) {
         std::snprintf(text, sizeof(text), "Compiling shaders  %u", pending);
@@ -234,7 +235,7 @@ OverlayGeometry BuildShaderNoticeOverlay(const Layout::FramebufferLayout& layout
     return LabelOverlay(std::move(verts), box_vertices, glyph_vertices, box_color, text_color);
 }
 
-OverlayGeometry BuildToastOverlay(const Layout::FramebufferLayout& layout, std::string_view text) {
+static OverlayGeometry BuildToastOverlayForEye(const Layout::FramebufferLayout& layout, std::string_view text) {
     if (text.empty()) {
         return {};
     }
@@ -283,7 +284,7 @@ OverlayGeometry BuildToastOverlay(const Layout::FramebufferLayout& layout, std::
     return LabelOverlay(std::move(verts), box_vertices, glyph_vertices, box_color, text_color);
 }
 
-OverlayGeometry BuildQuickMenuOverlay(const Layout::FramebufferLayout& layout,
+static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayout& layout,
                                       const OverlayMenuState& state) {
     if (!state.visible) {
         return {};
@@ -461,6 +462,77 @@ OverlayGeometry BuildQuickMenuOverlay(const Layout::FramebufferLayout& layout,
     geometry.vertices = std::move(verts);
     geometry.batches = std::move(batches);
     return geometry;
+}
+
+namespace {
+
+template <typename Build>
+OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&& build) {
+    if (GetOverlayRotation() != 0) {
+        return build(layout);
+    }
+
+    Layout::FramebufferLayout eye_layout = layout;
+    switch (layout.render_3d_mode) {
+    case Settings::StereoRenderOption::SideBySide:
+        break;
+    case Settings::StereoRenderOption::SideBySideFull:
+    case Settings::StereoRenderOption::CardboardVR:
+        eye_layout.width = layout.width / 2;
+        break;
+    default:
+        return build(layout);
+    }
+
+    OverlayGeometry eye = build(eye_layout);
+    if (eye.Empty()) {
+        return eye;
+    }
+
+    const std::size_t floats = eye.vertices.size();
+    const u32 vertices = static_cast<u32>(floats / OverlayFloatsPerVertex);
+    OverlayGeometry both;
+    both.vertices.resize(floats * 2);
+    for (std::size_t i = 0; i < floats; i += OverlayFloatsPerVertex) {
+        for (int half = 0; half < 2; ++half) {
+            float* out = &both.vertices[half * floats + i];
+            std::copy_n(&eye.vertices[i], OverlayFloatsPerVertex, out);
+            out[0] = eye.vertices[i] * 0.5f + (half == 0 ? -0.5f : 0.5f);
+        }
+    }
+    for (int half = 0; half < 2; ++half) {
+        for (const OverlayBatch& batch : eye.batches) {
+            both.batches.push_back({batch.color, batch.first + half * vertices, batch.count});
+        }
+    }
+    return both;
+}
+
+} // namespace
+
+OverlayGeometry BuildFpsOverlay(const Layout::FramebufferLayout& layout, float game_fps) {
+    return BuildForBothEyes(layout, [game_fps](const Layout::FramebufferLayout& eye) {
+        return BuildFpsOverlayForEye(eye, game_fps);
+    });
+}
+
+OverlayGeometry BuildShaderNoticeOverlay(const Layout::FramebufferLayout& layout, u32 pending) {
+    return BuildForBothEyes(layout, [pending](const Layout::FramebufferLayout& eye) {
+        return BuildShaderNoticeOverlayForEye(eye, pending);
+    });
+}
+
+OverlayGeometry BuildToastOverlay(const Layout::FramebufferLayout& layout, std::string_view text) {
+    return BuildForBothEyes(layout, [text](const Layout::FramebufferLayout& eye) {
+        return BuildToastOverlayForEye(eye, text);
+    });
+}
+
+OverlayGeometry BuildQuickMenuOverlay(const Layout::FramebufferLayout& layout,
+                                      const OverlayMenuState& state) {
+    return BuildForBothEyes(layout, [&state](const Layout::FramebufferLayout& eye) {
+        return BuildQuickMenuOverlayForEye(eye, state);
+    });
 }
 
 } // namespace VideoCore
