@@ -6,7 +6,7 @@
 
 <p align="center"><sub>Logo by <a href="https://stickymangorice.com/">StickyMangoRice</a></sub></p>
 
-<b>Dekopon</b> is an open-source 3DS emulator for the Nintendo Switch based on Azahar.
+<b>Dekopon</b> is an open-source 3DS emulator for the Nintendo Switch family of systems based on Azahar.
 
 The Azahar base currently in use is Azahar master as of 2026-12-02 (post-2127.1)
 
@@ -19,7 +19,7 @@ Many many thanks to the Azahar team for creating such an amazing project in the 
 
 # Project status
 
-Currently, the project boots and runs games at mostly full speed (see the (outdated) compatibility list for details: https://cryptpad.fr/sheet/#/2/sheet/view/PJKtoq0haezswSwH8qgEJkp7NWO57qNNL7cq04JsJAM/)\
+Currently, the project boots and runs many games at full speed with increased render resolution. (see the (outdated) compatibility list for details: https://cryptpad.fr/sheet/#/2/sheet/view/PJKtoq0haezswSwH8qgEJkp7NWO57qNNL7cq04JsJAM/)\
 \
 Other features include:
 - Full gyro support
@@ -34,13 +34,15 @@ Other features include:
 - Arctic Base/Azahar Setup Tool support
   - It should be noted that Streetpass and Spotpass should not be used in games.
   - There may be a crash related to trying to access these features, so do try to avoid them.
+  - On Switch 2 it is impossble to use Arctic Setup Tool to setup the console as connections
+to Nintendo are blocked. Please copy over the files from a PC installation of Azahar instead.
 - Full 3D support via Nintendo Labo VR Kit/Virtual Boy for Nintendo Switch
 - (Virtual) Cartridge insertion support
 - Resolution Upscaling
-- Native 1080p output when docked, switching live as the console is docked and undocked
+- Up to 4K output when docked.
 - Amiibo (both actual and .bin amiibo images placed in `amiibo`)
 - Camera support via static images placed in `camera`
-- Loading ROMs via USB Mass Storage
+- Loading ROMs via USB Mass Storage (Switch 1 only)
 - In-built auto-updater
 - Save management
 - Save states
@@ -48,16 +50,27 @@ Other features include:
 - Frame generation via LSFG
 - And other things I'm probably forgetting.
 
-Features currently in the pipeline are:
-- More performance improvements
-- Streetpass/spotpass (If even possible)
-
 Feel free to request more features, but do note they may or may not be implemented due to either feasibility or time.
 
 # Installation
 
-Installation is as simple as downloading the release nro from the [releases](https://github.com/PalindromicBreadLoaf/dekopon/releases) page
-and copying it to your SD card in your standard homebrew location (probably /switch).
+Download the correct release for your console from the [releases](https://github.com/PalindromicBreadLoaf/dekopon/releases) page
+and copy it to your SD card in your standard homebrew location (probably /switch). Be sure to rename it to `dekopon.nro`.
+
+## Runtime modules
+
+### Switch 1
+Dekopon loads certain shared modules from the sd card to avoid having to include them in the nro. These are:
+
+| File | Required? | Used for |
+|---|---|---|
+| `sdmc:/lib/uamrt.dnro` | Yes | Compiles specialised shaders for the deko3d renderer ([libuamrt](https://github.com/PalindromicBreadLoaf/libuamrt)) |
+| `sdmc:/lib/nvk.dnro` | No | The Vulkan renderer ([NXVK](https://github.com/PalindromicBreadLoaf/nxvk)). Without it only deko3d is available as a graphics renderer. |
+
+Installing via [hpak](https://github.com/ouncebrew/hpak) pulls these in as dependencies. If installing manually please copy at least uamrt.dnro to the lib folder on your sd card.
+
+### Switch 2
+All dynamically linked Switch 2 modules should already be placed in `sdmc:/kaihen/lib/` folder (notably drako3d.so.1, uam2rt.so.1, and ouncevk.so.1). If not, please update kaiHEN to get those files or download them via [hpak](https://github.com/ouncebrew/hpak).
 
 Your legally acquired ROMs go in `/switch/dekopon/roms/`
 (This can be changed in settings)
@@ -134,6 +147,9 @@ boot so it's okay to be swapped around constantly.
 
 # Updating
 
+Updating should be done via [hpak](https://github.com/ouncebrew/hpak). This makes sure that all modules
+and the nro are up to date and compatible with each other.
+
 Dekopon can update itself. This is found under **Settings > General**.
 
 - **Check for Updates** asks GitHub what the newest release is and offers to install it, or
@@ -158,14 +174,11 @@ settings to see what best suits you and your perferances.
 
 To enable frame generation, set the `Frame Generation` option to `On:`. This will look weird in the menu,
 as it will say `On: Off`, but that's because the menu is already 60fps, and thus doesn`t need framegen running.
-The second variable is just the status of it currently. In-game, this will change to active for sub-60fps games.
+The second variable is just the status of it currently. In-game, this will change to active for sub-60fps games
+(only on Switch 1, Switch 2 can do framegen up to 120Hz).
 
 Note on first boot there will be a significant delay when starting the game as the frame generation shaders need
 to be compiled first. This only needs to happen once, then games will boot at the same speed as before again.
-
-There is also the option to increase the multiplier for those that have overclocked their display beyond 60Hz. 
-Note that this is untested (I only have an Erista model...), but it in theory should work? This also greatly 
-increases GPU usage, so a much higher overclock will be needed.
 
 # Amiibo
 
@@ -184,6 +197,8 @@ wish to do this.
 
 # Build instructions
 
+These steps are for Switch 1. See [Switch 2](#switch-2) below for the differences.
+
 ## Required packages
 The current build requires DevkitPro. Please install from here [DevkitPro Install](https://devkitpro.org/wiki/Getting_Started)
 ### DevkitPro Packages
@@ -193,47 +208,103 @@ The current build requires DevkitPro. Please install from here [DevkitPro Instal
 - switch-libpng
 - switch-zlib
 - switch-curl
-- switch-ntfs-3g and switch-lwext4 *(optional. Without them USB drives mount FAT and exFAT only\*\*)*
-- switch-mesa *(only for the legacy GLES backend\*)*
+- switch-libexpat
+- switch-ntfs-3g and switch-lwext4 *(optional. Without them USB drives mount FAT and exFAT only\*)*
 ### System Packages
 - cmake
 - git
+- meson and ninja
+- A Rust toolchain with `rust-src`, and `bindgen` (for libuamrt)
+- glslang (`glslangValidator`)
+- podman or docker (for NXVK)
 
-\*The default GPU backend is Vulkan via [NXVK](https://github.com/PalindromicBreadLoaf/nxvk)
-NXVK and switch-mesa cannot be included simultaneously, so the driver must be chosen at buildtime.
-NXVK is default since it supports both GL and Vulkan, however, it is possible to swap back to 
-switch-mesa if so desired.
+\*Both are detected at configure time. If they are missing, configuring prints
+`libusbhsfs: FAT and exFAT support only` and NTFS/EXT drives simply won't mount.
 
-\*\*Both are detected at configure time. If they are missing, configuring prints
-`libusbhsfs: FAT and exFAT support only` and NTFS/EXT drives simply won't mount in that build.
+## 1. Clone the repositories
 
-## 1. Clone the repository
-```shell
-git clone --recursive https://github.com/PalindromicBreadLoaf/dekopon.git
-cd dekopon
+The dependencies are expected next to the dekopon checkout, in this layout:
+
+```
+dekopon/
+deko3d-ex/
+libnx-dlink/
+libuamrt/
+nxvk/
 ```
 
-## 2. Build NXVK
-NXVK has it's own build documentation that lives in the [NXVK repository](https://github.com/PalindromicBreadLoaf/nxvk).
-Please follow that and create a libnvk.a file. Once you've done that you can return here.
-
-Configuring looks for `switch/build/cross/src/nouveau/vulkan/libnvk.a` under `externals/nxvk`.
-If you built nxvk in-place, it should be found automatically.
-
-## 3. Configure
 ```shell
+git clone --recursive https://github.com/PalindromicBreadLoaf/dekopon.git
+git clone https://github.com/PalindromicBreadLoaf/deko3d-ex.git
+git clone -b TLS-support https://github.com/PalindromicBreadLoaf/libnx-dlink.git
+git clone https://github.com/PalindromicBreadLoaf/libuamrt.git
+git clone -b switch-dlink https://github.com/PalindromicBreadLoaf/nxvk.git
+```
+
+To keep them elsewhere, pass `DEKO3D_EX_ROOT`, `DLINK_ROOT`, `UAMRT_ROOT` or `NXVK_ROOT` to CMake.
+
+## 2. Build deko3d-ex and libnx-dlink
+```shell
+make -C deko3d-ex -j$(nproc)
+make -C libnx-dlink -j$(nproc)
+```
+
+## 3. Build libuamrt
+
+```shell
+cd libuamrt
+meson setup build
+ninja -C build
+cross/rust/build-std-sysroot.sh
+meson setup build-dnro --cross-file cross/switch-dnro.cross -Druntime=true -Ddnro=true \
+    -Ddlink_dir="$PWD/../libnx-dlink"
+ninja -C build-dnro
+cd ..
+```
+
+The module is placed in `libuamrt/build-dnro/source/uamrt.dnro`. Copy this to your sd card
+under `sdmc:/lib/uamrt.dnro`.
+
+## 4. Build NXVK
+
+Optional. To skip Vulkan support, leave this out and add `-DENABLE_VULKAN=OFF` when configuring.
+
+```shell
+cd nxvk
+make image
+make
+podman run --rm -v "$PWD:/work:z" -w /work -e CROSS_BUILD=/work/switch/build/cross \
+    localhost/nxvk bash switch/build/build-dnro-archives.sh
+DLINK="$PWD/../libnx-dlink" bash switch/build/build-dnro.sh
+cd ..
+```
+
+The module is `nxvk/switch/build/dnro/out/nvk.dnro`. Copy it to `sdmc:/lib/nvk.dnro`.
+
+## 5. Configure and build
+```shell
+cd dekopon
 cmake -S . -B build/switch \
     -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Switch.cmake \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-```
-
-## 4. Build
-```shell
 cmake --build build/switch --target citra_switch_nro -j$(nproc)
 ```
 
-The output nro should be located in build/switch/src/citra_switch/dekopon.nro
+The output nro should be located in build/switch/src/citra_switch/dekopon.nro. Copy this
+to `sdmc:/switch/dekopon/dekopon.nro`.
+
+## Switch 2
+
+Needs libounce, drako3d, libuam2rt and the host `uam2` compiler in `$DEVKITPRO/tools/bin`.
+
+```shell
+cmake -S . -B build/ounce \
+    -DCMAKE_TOOLCHAIN_FILE=$PWD/CMakeModules/OunceToolchain.cmake \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+cmake --build build/ounce --target citra_switch_nro -j$(nproc)
+```
 
 # How can I contribute?
 
