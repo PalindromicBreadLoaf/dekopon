@@ -77,6 +77,21 @@ void SetMenuRotation(int degrees);
 
 // Whether the d-pad turns with the menu.
 bool IsMenuInputRotated();
+
+// How far the launcher pops out of or sinks into the screen in 3D modes.
+int GetMenuDepth();
+void SetMenuDepth(int pixels);
+
+// Whether the launcher should render in 3D.
+bool IsMenuStereoActive();
+
+struct MenuLaboLayout {
+    bool active;
+    int size_percent;
+    int x_shift_percent;
+    int y_shift_percent;
+};
+MenuLaboLayout GetMenuLaboLayout();
 void SetMenuInputRotated(bool enabled);
 
 // Handheld apm clock profile.

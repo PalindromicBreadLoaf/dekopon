@@ -6,6 +6,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -466,6 +467,36 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
 
 namespace {
 
+struct EyeRegion {
+    float x;
+    float y;
+    float width;
+    float height;
+};
+
+std::optional<EyeRegion> CardboardContentRegion(const Layout::FramebufferLayout& layout) {
+    bool have = false;
+    u32 left = 0, top = 0, right = 0, bottom = 0;
+    const auto include = [&](const Common::Rectangle<u32>& r, bool enabled) {
+        if (!enabled) {
+            return;
+        }
+        left = have ? std::min(left, r.left) : r.left;
+        top = have ? std::min(top, r.top) : r.top;
+        right = have ? std::max(right, r.right) : r.right;
+        bottom = have ? std::max(bottom, r.bottom) : r.bottom;
+        have = true;
+    };
+    include(layout.top_screen, layout.top_screen_enabled);
+    include(layout.bottom_screen, layout.bottom_screen_enabled);
+    include(layout.additional_screen, layout.additional_screen_enabled);
+    if (!have || right <= left || bottom <= top) {
+        return std::nullopt;
+    }
+    return EyeRegion{static_cast<float>(left), static_cast<float>(top),
+                     static_cast<float>(right - left), static_cast<float>(bottom - top)};
+}
+
 template <typename Build>
 OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&& build) {
     if (GetOverlayRotation() != 0) {
@@ -473,13 +504,33 @@ OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&
     }
 
     Layout::FramebufferLayout eye_layout = layout;
+    std::array<EyeRegion, 2> regions;
+    const float panel_w = static_cast<float>(layout.width);
+    const float panel_h = static_cast<float>(layout.height);
     switch (layout.render_3d_mode) {
     case Settings::StereoRenderOption::SideBySide:
+        regions = {EyeRegion{0.0f, 0.0f, panel_w * 0.5f, panel_h},
+                   EyeRegion{panel_w * 0.5f, 0.0f, panel_w * 0.5f, panel_h}};
         break;
     case Settings::StereoRenderOption::SideBySideFull:
-    case Settings::StereoRenderOption::CardboardVR:
         eye_layout.width = layout.width / 2;
+        regions = {EyeRegion{0.0f, 0.0f, panel_w * 0.5f, panel_h},
+                   EyeRegion{panel_w * 0.5f, 0.0f, panel_w * 0.5f, panel_h}};
         break;
+    case Settings::StereoRenderOption::CardboardVR: {
+        eye_layout.width = layout.width / 2;
+        regions = {EyeRegion{0.0f, 0.0f, panel_w * 0.5f, panel_h},
+                   EyeRegion{panel_w * 0.5f, 0.0f, panel_w * 0.5f, panel_h}};
+        if (const auto content = CardboardContentRegion(layout)) {
+            const float right_dx = static_cast<float>(layout.cardboard.top_screen_right_eye) -
+                                   static_cast<float>(layout.top_screen.left) + panel_w * 0.5f;
+            regions = {*content, {content->x + right_dx, content->y, content->width,
+                                  content->height}};
+            eye_layout.width = static_cast<u32>(content->width);
+            eye_layout.height = static_cast<u32>(content->height);
+        }
+        break;
+    }
     default:
         return build(layout);
     }
@@ -495,9 +546,11 @@ OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&
     both.vertices.resize(floats * 2);
     for (std::size_t i = 0; i < floats; i += OverlayFloatsPerVertex) {
         for (int half = 0; half < 2; ++half) {
+            const EyeRegion& r = regions[half];
             float* out = &both.vertices[half * floats + i];
             std::copy_n(&eye.vertices[i], OverlayFloatsPerVertex, out);
-            out[0] = eye.vertices[i] * 0.5f + (half == 0 ? -0.5f : 0.5f);
+            out[0] = ((eye.vertices[i] + 1.0f) * 0.5f * r.width + r.x) / panel_w * 2.0f - 1.0f;
+            out[1] = ((eye.vertices[i + 1] + 1.0f) * 0.5f * r.height + r.y) / panel_h * 2.0f - 1.0f;
         }
     }
     for (int half = 0; half < 2; ++half) {

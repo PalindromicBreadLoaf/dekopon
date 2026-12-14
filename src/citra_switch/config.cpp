@@ -74,6 +74,7 @@ std::string s_camera_image;
 SwitchFrontend::CameraTarget s_camera_target = SwitchFrontend::CameraTarget::All;
 int s_menu_rotation = 0;
 bool s_menu_input_rotated = false;
+int s_menu_depth = 4;
 SwitchFrontend::UpdateChannel s_update_channel = SwitchFrontend::UpdateChannel::Stable;
 std::string s_dismissed_update_tag;
 std::string s_last_seen_version;
@@ -464,6 +465,35 @@ int GetMenuRotation() {
 void SetMenuRotation(int degrees) {
     s_menu_rotation = std::clamp(degrees, 0, 359) / 90 * 90;
     VideoCore::SetOverlayRotation(static_cast<u32>(s_menu_rotation));
+}
+
+int GetMenuDepth() {
+    return s_menu_depth;
+}
+
+void SetMenuDepth(int pixels) {
+    s_menu_depth = std::clamp(pixels, -20, 20);
+}
+
+MenuLaboLayout GetMenuLaboLayout() {
+    return {Settings::values.render_3d.GetValue() == Settings::StereoRenderOption::CardboardVR,
+            static_cast<int>(Settings::values.cardboard_screen_size.GetValue()),
+            Settings::values.cardboard_x_shift.GetValue(),
+            Settings::values.cardboard_y_shift.GetValue()};
+}
+
+bool IsMenuStereoActive() {
+    if (s_menu_rotation != 0) {
+        return false;
+    }
+    switch (Settings::values.render_3d.GetValue()) {
+    case Settings::StereoRenderOption::SideBySide:
+    case Settings::StereoRenderOption::SideBySideFull:
+    case Settings::StereoRenderOption::CardboardVR:
+        return true;
+    default:
+        return false;
+    }
 }
 
 bool IsMenuInputRotated() {

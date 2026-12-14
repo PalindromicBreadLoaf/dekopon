@@ -9,6 +9,7 @@
 
 #include <borealis.hpp>
 #include <borealis/core/cache_helper.hpp>
+#include <borealis/platforms/switch/switch_stereo.hpp>
 #include <switch.h>
 #include <yoga/event/event.h>
 
@@ -207,7 +208,18 @@ std::optional<std::string> RunShell() {
     brls::sync(Shell::Updater::RunStartupChecks);
 
     bool first_frame = true;
-    while (brls::Application::mainLoop()) {
+    while (true) {
+        const MenuLaboLayout labo = GetMenuLaboLayout();
+        brls::StereoMenuParams stereo;
+        stereo.depth = GetMenuDepth();
+        stereo.labo = labo.active;
+        stereo.sizePercent = labo.size_percent;
+        stereo.xShiftPercent = labo.x_shift_percent;
+        stereo.yShiftPercent = labo.y_shift_percent;
+        brls::setStereoMenu(IsMenuStereoActive(), stereo);
+        if (!brls::Application::mainLoop()) {
+            break;
+        }
         if (first_frame) {
             brls::Logger::info("shell: first frame");
             first_frame = false;

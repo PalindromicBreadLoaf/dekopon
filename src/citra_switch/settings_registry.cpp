@@ -1194,6 +1194,12 @@ void BuildLayout(std::vector<SettingEntry>& out) {
         {"Menu Rotation", "Turns the launcher and the in-game overlay on their side.",
          EntryFlag::None, QuickSection::Display},
         GetMenuRotation, SetMenuRotation, 0, 0, 270, 90, " deg");
+    t << LocalNumber("menu_depth",
+                     {"Menu Depth",
+                      "How far the launcher pops out of the screen in 3D modes. Negative sinks "
+                      "in to the screen, positive pops out.",
+                      EntryFlag::None, QuickSection::Display},
+                     GetMenuDepth, SetMenuDepth, 4, -20, 20, 1, " px");
     t << LocalBool("menu_rotate_input",
                    {"Rotate Menu Input",
                     "Turns the d-pad with the menu, for holding the console sideways.",
