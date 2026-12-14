@@ -9,6 +9,9 @@
 #include "audio_core/input_details.h"
 #include "audio_core/null_input.h"
 #include "audio_core/static_input.h"
+#ifdef __SWITCH2__
+#include "audio_core/horizon_input.h"
+#endif
 #ifdef HAVE_CUBEB
 #include "audio_core/cubeb_input.h"
 #endif
@@ -25,6 +28,13 @@ namespace AudioCore {
 namespace {
 // input_details is ordered in terms of desirability, with the best choice at the top.
 constexpr std::array input_details = {
+#ifdef __SWITCH2__
+    InputDetails{InputType::Horizon, "Console Microphone", true,
+                 [](Core::System& system, std::string_view device_id) -> std::unique_ptr<Input> {
+                     return std::make_unique<HorizonInput>();
+                 },
+                 [] { return std::vector<std::string>{"Console Microphone"}; }},
+#endif
 #ifdef HAVE_LIBRETRO
     InputDetails{InputType::LibRetro, "Real Device (LibRetro)", true,
                  [](Core::System& system, std::string_view device_id) -> std::unique_ptr<Input> {

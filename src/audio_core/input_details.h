@@ -27,6 +27,7 @@ enum class InputType : u32 {
 #ifdef HAVE_LIBRETRO
     LibRetro = 5,
 #endif
+    Horizon = 6,
 };
 
 struct InputDetails {

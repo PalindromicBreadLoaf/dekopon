@@ -45,6 +45,7 @@ add_library(audio_core STATIC EXCLUDE_FROM_ALL
     $<$<BOOL:${ENABLE_LIBRETRO}>:libretro_sink.cpp libretro_sink.h libretro_input.cpp libretro_input.h>
     $<$<BOOL:${ENABLE_OPENAL}>:openal_input.cpp openal_input.h openal_sink.cpp openal_sink.h>
     $<$<BOOL:${DEKOPON}>:horizon_audio_out.cpp horizon_audio_out.h horizon_sink.cpp horizon_sink.h>
+    $<$<BOOL:${OUNCE}>:horizon_audio_in.cpp horizon_audio_in.h horizon_input.cpp horizon_input.h>
 )
 
 create_target_directory_groups(audio_core)
@@ -75,7 +76,8 @@ endif()
 
 if(DEKOPON)
     # Same re-definition errors as elsewhere
-    set_source_files_properties(horizon_audio_out.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties(horizon_audio_out.cpp horizon_audio_in.cpp
+                                PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 endif()
 
 if (CITRA_USE_PRECOMPILED_HEADERS)

@@ -675,6 +675,33 @@ SettingEntry AudioStretchingEntry() {
     return entry;
 }
 
+#ifdef __SWITCH2__
+SettingEntry MicrophoneEntry() {
+    using AudioCore::InputType;
+    static constexpr std::array types{InputType::Horizon, InputType::Static, InputType::Null};
+    static constexpr std::array names{"Console", "Static noise", "None"};
+
+    auto& setting = Settings::values.input_type;
+    SettingEntry entry = Base({"Microphone",
+                               "What the 3DS microphone hears. Static noise passes for blowing.",
+                               EntryFlag::None, QuickSection::Audio});
+    const auto index = [&setting] {
+        const auto it = std::ranges::find(types, setting.GetValue());
+        return it == types.end() ? 0 : static_cast<int>(it - types.begin());
+    };
+    entry.value = [index] { return std::string{names[index()]}; };
+    entry.step = [&setting, index](int dir) {
+        setting = types[std::clamp(index() + dir, 0, static_cast<int>(types.size()) - 1)];
+        auto& system = Core::System::GetInstance();
+        if (system.IsPoweredOn()) {
+            Service::MIC::ReloadMic(system);
+        }
+    };
+    Persist(entry, setting);
+    return entry;
+}
+#endif
+
 SettingEntry ClockOffsetEntry() {
     auto& setting = Settings::values.init_time_offset;
     SettingEntry entry =
@@ -1092,6 +1119,11 @@ void BuildAudio(std::vector<SettingEntry>& out) {
     t << Toggle({"Simulate Headphones", "Tells the game headphones are plugged in.",
                  EntryFlag::None, QuickSection::Audio},
                 v.simulate_headphones_plugged);
+
+#ifdef __SWITCH2__
+    t.Group("Input");
+    t << MicrophoneEntry();
+#endif
 
     t.Group("Timing");
     t << AudioStretchingEntry();
