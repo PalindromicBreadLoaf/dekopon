@@ -27,7 +27,6 @@ int StageToUam(Stage stage) {
     return UamStage_Vertex;
 }
 
-// uam is mesa 19.0's single threaded standalone compiler.
 std::mutex s_compile_mutex;
 
 } // namespace
@@ -48,14 +47,14 @@ std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view sourc
 
     const bool have_log = log != nullptr && log[0] != '\0';
     if (!dksh) {
-        LOG_ERROR(Render, DEKO3D_NAME ": uam rejected '{}':\n{}", name,
+        LOG_ERROR(Render, DEKO3D_NAME ": could not compile '{}':\n{}", name,
                   have_log ? log : "(no diagnostics)");
         std::free(log);
         return std::nullopt;
     }
 
     if (have_log) {
-        LOG_WARNING(Render, DEKO3D_NAME ": uam warnings for '{}':\n{}", name, log);
+        LOG_WARNING(Render, DEKO3D_NAME ": compiler warnings for '{}':\n{}", name, log);
     }
     std::free(log);
 

@@ -8,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <sstream>
+#include <vector>
 #include <type_traits>
 
 #include "common/deko3d_name.h"
@@ -21,8 +22,12 @@
 #include "citra_switch/updater.h"
 #include "common/horizon_clocks.h"
 #include "common/settings.h"
+#include "common/vulkan_module.h"
 #include "core/core.h"
 #include "core/core_timing.h"
+#ifdef __SWITCH2__
+#include "core/hle/service/mic/mic_u.h"
+#endif
 #ifdef ENABLE_LSFG
 #include "video_core/frame_generation.h"
 #endif
@@ -490,11 +495,15 @@ SettingEntry GraphicsApiEntry() {
                                EntryFlag::Restart});
     entry.value = [&setting] { return std::string{GraphicsApiName(setting.GetValue())}; };
     entry.step = [&setting](int dir) {
-        const auto it = std::find(kGraphicsApis.begin(), kGraphicsApis.end(), setting.GetValue());
-        const int current =
-            it == kGraphicsApis.end() ? 0 : static_cast<int>(it - kGraphicsApis.begin());
-        setting = kGraphicsApis[std::clamp(current + dir, 0,
-                                           static_cast<int>(kGraphicsApis.size()) - 1)];
+        std::vector<Settings::GraphicsAPI> apis;
+        for (const auto api : kGraphicsApis) {
+            if (api != Settings::GraphicsAPI::Vulkan || Common::IsVulkanAvailable()) {
+                apis.push_back(api);
+            }
+        }
+        const auto it = std::find(apis.begin(), apis.end(), setting.GetValue());
+        const int current = it == apis.end() ? 0 : static_cast<int>(it - apis.begin());
+        setting = apis[std::clamp(current + dir, 0, static_cast<int>(apis.size()) - 1)];
     };
     Persist(entry, setting);
     return entry;

@@ -571,8 +571,6 @@ struct Values {
         GraphicsAPI::Vulkan,
 #elif defined(__SWITCH2__) && defined(ENABLE_DEKO3D)
         GraphicsAPI::Deko3D,
-#elif defined(__SWITCH__) && defined(ENABLE_VULKAN)
-        GraphicsAPI::Vulkan,
 #elif defined(__SWITCH__) && defined(ENABLE_DEKO3D)
         GraphicsAPI::Deko3D,
 #elif defined(ENABLE_OPENGL)

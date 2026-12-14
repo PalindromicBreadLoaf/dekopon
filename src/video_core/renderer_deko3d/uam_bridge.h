@@ -10,7 +10,7 @@
 constexpr uint32_t UamMaxPerWarpScratch = 32 * 1024;
 
 extern "C" {
-// Mirrors uam's pipeline_stage enum.
+// Matches the stage enums of libuamrt and libuam2rt.
 enum UamStage {
     UamStage_Vertex = 0,
     UamStage_TessControl = 1,

@@ -57,9 +57,7 @@ target_compile_definitions(borealis PUBLIC
 target_compile_options(borealis PRIVATE -w -fexceptions)
 
 target_link_libraries(borealis PUBLIC brls_yoga brls_tinyxml2 brls_glm fmt::fmt)
-if (OUNCE)
-    target_link_libraries(borealis PUBLIC deko3d)
-endif()
+target_link_libraries(borealis PUBLIC deko3d)
 set_target_properties(borealis PROPERTIES CXX_STANDARD 17)
 
 set(BOREALIS_ROMFS_DIR "${CMAKE_CURRENT_BINARY_DIR}/romfs")

@@ -63,6 +63,11 @@ struct FilterInfo {
 std::string FragmentSource(std::string_view body) {
     std::string source = "#version 460\n";
     source += body;
+    // glslang defines VULKAN which would incorrectly select the push constants deko3d doesn't have.
+    constexpr std::string_view VulkanGuard = "#ifdef VULKAN";
+    if (const auto pos = source.find(VulkanGuard); pos != std::string::npos) {
+        source.replace(pos, VulkanGuard.size(), "#if 0");
+    }
     constexpr std::string_view LooseScale = "layout(location = 2) uniform float scale;";
     if (const auto pos = source.find(LooseScale); pos != std::string::npos) {
         source.replace(pos, LooseScale.size(), FILTER_INFO_BLOCK);

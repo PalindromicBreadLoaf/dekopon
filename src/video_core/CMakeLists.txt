@@ -260,9 +260,8 @@ if (ENABLE_DEKO3D)
         renderer_deko3d/pica_to_dk.h
         renderer_deko3d/renderer_deko3d.cpp
         renderer_deko3d/renderer_deko3d.h
+        renderer_deko3d/spirv_bridge.cpp
         renderer_deko3d/uam_bridge.h
-        renderer_deko3d/uam_heap.cpp
-        renderer_deko3d/uam_heap.h
     )
     set_source_files_properties(renderer_deko3d/dk_display_switch.cpp PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON)
@@ -270,15 +269,12 @@ if (ENABLE_DEKO3D)
     # Runtime GLSL->DKSH shader compiler.
     if (OUNCE)
         include(Uam2rt)
-        target_sources(video_core PRIVATE renderer_deko3d/uam2_bridge.cpp)
-        target_link_libraries(video_core PRIVATE deko3d uam2rt glslang SPIRV
-                              glslang-default-resource-limits)
+        target_link_libraries(video_core PRIVATE uam2rt)
     else()
-        find_library(DEKO3D_LIBRARY NAMES deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
-        target_link_libraries(video_core PRIVATE ${DEKO3D_LIBRARY})
-        include(Uam)
-        target_link_libraries(video_core PRIVATE uam)
+        include(Uamrt)
+        target_link_libraries(video_core PRIVATE uamrt_dnro)
     endif()
+    target_link_libraries(video_core PRIVATE deko3d glslang SPIRV glslang-default-resource-limits)
 
     if (ENABLE_LSFG)
         target_sources(video_core PRIVATE

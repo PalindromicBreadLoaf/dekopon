@@ -12,6 +12,7 @@
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
+#include "common/vulkan_module.h"
 
 namespace Settings {
 
@@ -305,6 +306,11 @@ Settings::GraphicsAPI GetWorkingGraphicsAPI() {
 #if defined(ANDROID) && !defined(HAVE_LIBRETRO)
     if (AndroidUtils::IsUsingAngleForOpenGL()) {
         graphics_api = Settings::GraphicsAPI::Vulkan;
+    }
+#endif
+#if defined(__SWITCH__) && defined(ENABLE_DEKO3D)
+    if (graphics_api == Settings::GraphicsAPI::Vulkan && !Common::IsVulkanAvailable()) {
+        graphics_api = Settings::GraphicsAPI::Deko3D;
     }
 #endif
     return graphics_api;

@@ -4,7 +4,7 @@
 
 # Writes hpak metadata
 
-foreach(_var VERSION VULKAN DEKO3D_DEBUG ICON OUTPUT_DIR)
+foreach(_var PLATFORM VERSION VULKAN DEKO3D_DEBUG ICON OUTPUT_DIR)
     if(NOT DEFINED ${_var})
         message(FATAL_ERROR "HpakPackage.cmake: ${_var} is not set")
     endif()
@@ -15,14 +15,22 @@ if(NOT _version)
     message(FATAL_ERROR "HpakPackage.cmake: cannot derive an hpak version from ${VERSION}")
 endif()
 
-if(DEKO3D_DEBUG)
-    set(_dependencies "\"drako3d-debug\": \"x.x.x\"")
+if(PLATFORM STREQUAL "switch2")
+    if(DEKO3D_DEBUG)
+        set(_dependencies "\"drako3d-debug\": \"x.x.x\"")
+    else()
+        set(_dependencies "\"drako3d\": \"x.x.x\"")
+    endif()
+    if(VULKAN)
+        string(APPEND _dependencies ", \"ouncevk\": \"x.x.x\"")
+    endif()
+elseif(PLATFORM STREQUAL "switch1")
+    set(_dependencies "\"libuamrt\": \"x.x.x\"")
+    if(VULKAN)
+        string(APPEND _dependencies ", \"nvk-dnro\": \"x.x.x\"")
+    endif()
 else()
-    set(_dependencies "\"drako3d\": \"x.x.x\"")
-endif()
-
-if(VULKAN)
-    string(APPEND _dependencies ", \"ouncevk\": \"x.x.x\"")
+    message(FATAL_ERROR "HpakPackage.cmake: unknown PLATFORM ${PLATFORM}")
 endif()
 
 string(TIMESTAMP _date "%d/%m/%Y %H:%M" UTC)

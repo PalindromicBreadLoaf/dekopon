@@ -157,6 +157,7 @@ target_sources(citra_common PRIVATE
   horizon_profiling.h
   horizon_thread.cpp
   horizon_thread.h
+  vulkan_module.h
 )
 if (DEKOPON)
   # <switch.h> pulls in libnx headers that clash with the precompiled header set.

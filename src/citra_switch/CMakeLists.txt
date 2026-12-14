@@ -66,16 +66,13 @@ add_executable(citra_switch
 
 target_link_options(citra_switch PRIVATE -Wl,--wrap=abort)
 
-if (NOT ENABLE_VULKAN OR OUNCE)
-    target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
-endif()
+target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
 
 # oaknut_horizon_jit is pulled in transitively via oaknut
-target_link_libraries(citra_switch PRIVATE citra_core citra_common inih oaknut borealis)
+target_link_libraries(citra_switch PRIVATE citra_core citra_common inih oaknut borealis deko3d)
 
 if (OUNCE)
     target_sources(citra_switch PRIVATE ounce_libc_compat.cpp usb_storage_stub.cpp)
-    target_link_libraries(citra_switch PRIVATE deko3d)
 else()
     target_sources(citra_switch PRIVATE
         horizon_exception.cpp
@@ -84,11 +81,6 @@ else()
         usb_storage.cpp
         usb_storage.h)
     target_link_libraries(citra_switch PRIVATE usbhsfs)
-
-    find_library(DEKO3D_RELEASE_LIBRARY deko3d PATHS "${DEVKITPRO}/libnx/lib" REQUIRED)
-    set(DEKOPON_DEKO3D_LIBRARY "${DEKO3D_RELEASE_LIBRARY}" CACHE FILEPATH
-        "deko3d archive linked into the NRO")
-    target_link_libraries(citra_switch PRIVATE "${DEKOPON_DEKO3D_LIBRARY}")
 endif()
 
 if (ENABLE_LSFG_VK)
@@ -127,7 +119,7 @@ if (ENABLE_OPENGL)
         ${SWITCH_EGL} ${SWITCH_GLESV2} ${SWITCH_GLAPI} ${SWITCH_DRM_NOUVEAU})
 endif()
 
-# Vulkan supported provided by NXVK on Switch 1 or OunceVK on Switch 2.
+# S1 Vulkan
 if (ENABLE_VULKAN AND NOT OUNCE)
     target_link_libraries(citra_switch PRIVATE nxvk)
 endif()
@@ -149,31 +141,14 @@ add_custom_command(OUTPUT "${DK_ROMFS_STAMP}"
     VERBATIM)
 set(DK_ROMFS_FILES "${DK_ROMFS_STAMP}")
 
-# Compile deko3d shaders with uam and pack them into the romfs.
+# Compile deko3d shaders to DKSH and pack them into the romfs.
 if (ENABLE_DEKO3D)
     if (OUNCE)
         find_program(UAM_EXE NAMES uam2 HINTS "${DEVKITPRO}/tools/bin" NO_CMAKE_FIND_ROOT_PATH REQUIRED)
-        set(UAM_HOST_TARGET "")
     else()
-        # This is scuffed but will be replaced with libuamrt whenever I get around
-        # to finishing that
-        find_program(MESON_EXE NAMES meson REQUIRED)
-        find_program(NINJA_EXE NAMES ninja REQUIRED)
-        set(UAM_HOST_DIR "${CMAKE_BINARY_DIR}/uam-host")
-        set(UAM_EXE "${UAM_HOST_DIR}/uam")
-        include(ExternalProject)
-        ExternalProject_Add(uam_host
-            SOURCE_DIR "${UAM_ROOT}"
-            BINARY_DIR "${UAM_HOST_DIR}"
-            CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env --unset=CC --unset=CXX --unset=CFLAGS
-                --unset=CXXFLAGS --unset=LDFLAGS
-                "${MESON_EXE}" setup "${UAM_HOST_DIR}" "${UAM_ROOT}" --buildtype=release
-            BUILD_COMMAND "${NINJA_EXE}" -C "${UAM_HOST_DIR}"
-            BUILD_ALWAYS ON
-            BUILD_BYPRODUCTS "${UAM_EXE}"
-            INSTALL_COMMAND "")
-
-        set(UAM_HOST_TARGET uam_host)
+        find_program(UAMRT_EXE NAMES uamrt HINTS "${UAMRT_ROOT}/build/source"
+                     NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        find_program(GLSLANG_EXE NAMES glslangValidator glslang NO_CMAKE_FIND_ROOT_PATH REQUIRED)
     endif()
 
     set(DK_SHADER_SRC_DIR "${CMAKE_SOURCE_DIR}/src/video_core/renderer_deko3d/shaders")
@@ -183,15 +158,30 @@ if (ENABLE_DEKO3D)
     set(DK_DKSH_FILES "")
     # Compile one glsl shader to dksh.
     function(dk_add_shader NAME STAGE)
-        add_custom_command(
-            OUTPUT "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh"
-            COMMAND "${UAM_EXE}" -s ${STAGE}
-                -o "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh" "${DK_SHADER_SRC_DIR}/${NAME}.glsl"
-            DEPENDS "${DK_SHADER_SRC_DIR}/${NAME}.glsl" ${UAM_HOST_TARGET} "${UAM_EXE}"
-            COMMENT "uam ${STAGE}: ${NAME}.glsl -> ${NAME}.dksh"
-            VERBATIM
-        )
-        set(DK_DKSH_FILES ${DK_DKSH_FILES} "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh" PARENT_SCOPE)
+        set(_source "${DK_SHADER_SRC_DIR}/${NAME}.glsl")
+        set(_dksh "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh")
+        if (OUNCE)
+            add_custom_command(
+                OUTPUT "${_dksh}"
+                COMMAND "${UAM_EXE}" -s ${STAGE} -o "${_dksh}" "${_source}"
+                DEPENDS "${_source}" "${UAM_EXE}"
+                COMMENT "uam2 ${STAGE}: ${NAME}.glsl -> ${NAME}.dksh"
+                VERBATIM
+            )
+        else()
+            set(_spv "${CMAKE_CURRENT_BINARY_DIR}/${NAME}.spv")
+            add_custom_command(
+                OUTPUT "${_dksh}"
+                COMMAND "${GLSLANG_EXE}" -V --target-env vulkan1.0 -S ${STAGE}
+                    -Dgl_VertexID=gl_VertexIndex -Dgl_InstanceID=gl_InstanceIndex
+                    -o "${_spv}" "${_source}"
+                COMMAND "${UAMRT_EXE}" -s ${STAGE} -o "${_dksh}" "${_spv}"
+                DEPENDS "${_source}" "${UAMRT_EXE}"
+                COMMENT "uamrt ${STAGE}: ${NAME}.glsl -> ${NAME}.dksh"
+                VERBATIM
+            )
+        endif()
+        set(DK_DKSH_FILES ${DK_DKSH_FILES} "${_dksh}" PARENT_SCOPE)
     endfunction()
 
     dk_add_shader(present_vsh vert)
@@ -219,18 +209,23 @@ nx_create_nro(citra_switch
 )
 
 if (OUNCE)
+    set(_hpak_platform switch2)
     get_filename_component(_deko3d_lib_name "${DEKOPON_DEKO3D_LIBRARY}" NAME)
     if (_deko3d_lib_name MATCHES "drako3dd")
         set(_deko3d_debug ON)
     else()
         set(_deko3d_debug OFF)
     endif()
-    add_custom_command(TARGET citra_switch_nro POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -DVERSION=${DEKOPON_VERSION} -DDEKO3D_DEBUG=${_deko3d_debug}
-                -DVULKAN=${ENABLE_VULKAN}
-                -DICON=${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg
-                -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/hpak
-                -P "${CMAKE_SOURCE_DIR}/CMakeModules/HpakPackage.cmake"
-        COMMENT "Writing hpak package metadata"
-        VERBATIM)
+else()
+    set(_hpak_platform switch1)
+    set(_deko3d_debug OFF)
 endif()
+add_custom_command(TARGET citra_switch_nro POST_BUILD
+    COMMAND "${CMAKE_COMMAND}" -DPLATFORM=${_hpak_platform} -DVERSION=${DEKOPON_VERSION}
+            -DDEKO3D_DEBUG=${_deko3d_debug}
+            -DVULKAN=${ENABLE_VULKAN}
+            -DICON=${CMAKE_CURRENT_SOURCE_DIR}/icon.jpg
+            -DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}/hpak
+            -P "${CMAKE_SOURCE_DIR}/CMakeModules/HpakPackage.cmake"
+    COMMENT "Writing hpak package metadata"
+    VERBATIM)

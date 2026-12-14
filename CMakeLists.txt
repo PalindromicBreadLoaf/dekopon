@@ -254,23 +254,10 @@ if (DEKOPON)
 
     set(ENABLE_SOFTWARE_RENDERER ON CACHE BOOL "Kept for accuracy checks" FORCE)
 
-    if (OUNCE)
-        set(ENABLE_DEKO3D ON CACHE BOOL "Required on Switch 2" FORCE)
-    endif()
-
+    set(ENABLE_DEKO3D ON CACHE BOOL "Always present on Switch" FORCE)
+    set(ENABLE_OPENGL OFF CACHE BOOL "Not supported on Switch" FORCE)
     if (OUNCE)
         set(ENABLE_VULKAN ON CACHE BOOL "Vulkan via OunceVK" FORCE)
-        set(ENABLE_OPENGL OFF CACHE BOOL "Not available on Switch 2" FORCE)
-    elseif (ENABLE_DEKO3D)
-        set(ENABLE_VULKAN OFF CACHE BOOL "Superseded by deko3d" FORCE)
-        set(ENABLE_OPENGL OFF CACHE BOOL "Superseded by deko3d" FORCE)
-    else()
-        set(ENABLE_VULKAN ON CACHE BOOL "Vulkan via NXVK" FORCE)
-        if (ENABLE_VULKAN)
-            set(ENABLE_OPENGL OFF CACHE BOOL "switch-mesa GLES conflicts with NXVK" FORCE)
-        else()
-            set(ENABLE_OPENGL ON CACHE BOOL "CURRENTLY BROKEN PLEASE DONT USE" FORCE)
-        endif()
     endif()
 
     # Source-level platform define for #ifdef __SWITCH__

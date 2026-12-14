@@ -18,7 +18,7 @@ enum class Stage {
     Compute,
 };
 
-// Runs complete GLSL through uam and returns the resulting DKSH blob.
+// Runs GLSL through libuamrt and returns the resulting DKSH.
 [[nodiscard]] std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view source,
                                                            std::string_view name);
 
