@@ -8,6 +8,7 @@
 #include <dynarmic/interface/A32/a32.h>
 #include <dynarmic/interface/optimization_flags.h>
 #include "common/assert.h"
+#include "common/horizon_boost.h"
 #include "common/logging/log.h"
 #include "common/microprofile.h"
 #ifdef __SWITCH__
@@ -43,6 +44,9 @@ public:
     ~DynarmicUserCallbacks() = default;
 
     std::optional<std::uint32_t> MemoryReadCode(VAddr vaddr) override {
+#ifdef __SWITCH__
+        Common::Horizon::translated_instructions.fetch_add(1, std::memory_order_relaxed);
+#endif
         return memory.Read32OrNullopt(vaddr);
     }
 

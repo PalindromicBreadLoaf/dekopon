@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 
 namespace Common::Horizon {
@@ -21,5 +22,7 @@ public:
     CpuBoostScope(const CpuBoostScope&) = delete;
     CpuBoostScope& operator=(const CpuBoostScope&) = delete;
 };
+
+inline std::atomic<std::uint64_t> translated_instructions{0};
 
 } // namespace Common::Horizon
