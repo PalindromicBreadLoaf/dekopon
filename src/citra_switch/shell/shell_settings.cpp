@@ -529,8 +529,9 @@ void OpenPerGameSettings(const GameEntry& game) {
     for (int i = 0; i < NumCategories; ++i) {
         const auto category = static_cast<Category>(i);
         if (CategoryHasOverridables(category)) {
-            tabs->addTab(CategoryName(category),
-                         [guard, category] { return CreateSettingsPage(category); });
+            tabs->addTab(CategoryName(category), [guard, category] {
+                return DeferPage([category] { return CreateSettingsPage(category); });
+            });
         }
     }
     brls::Application::pushActivity(CreatePageActivity("Settings for " + game.title, tabs));

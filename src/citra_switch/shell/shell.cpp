@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include <cstdio>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -115,15 +116,19 @@ void OpenMenu() {
 
     auto guard = std::make_shared<MenuGuard>();
     auto* tabs = new brls::TabFrame();
-    tabs->addTab("Library", [guard] { return Shell::CreateLibraryToolsPage(); });
-    tabs->addTab("Install CIAs", [guard] { return Shell::CreateInstallPage(); });
-    tabs->addTab("3DS Connectivity", [guard] { return Shell::CreateArticPage(); });
-    tabs->addTab("Paths", [guard] { return Shell::CreatePathsPage(); });
+    const auto add_tab = [tabs, guard](const std::string& name,
+                                       std::function<brls::View*()> create) {
+        tabs->addTab(name, [guard, create] { return Shell::DeferPage(create); });
+    };
+    add_tab("Library", Shell::CreateLibraryToolsPage);
+    add_tab("Install CIAs", Shell::CreateInstallPage);
+    add_tab("3DS Connectivity", Shell::CreateArticPage);
+    add_tab("Paths", Shell::CreatePathsPage);
     tabs->addSeparator();
     for (int i = 0; i < NumCategories; ++i) {
         const auto category = static_cast<Category>(i);
-        tabs->addTab(CategoryName(category),
-                     [guard, category] { return Shell::CreateSettingsPage(category); });
+        add_tab(CategoryName(category),
+                [category] { return Shell::CreateSettingsPage(category); });
     }
     brls::Application::pushActivity(Shell::CreatePageActivity("Menu", tabs));
 }

@@ -670,13 +670,10 @@ std::vector<CiaEntry> ListCiaFiles(const std::string& directory) {
         nullptr, directory,
         [&out](u64*, const std::string& dir, const std::string& virtual_name) {
             const std::string path = dir + virtual_name;
-            if (FileUtil::IsDirectory(path)) {
-                return true;
-            }
             std::string extension;
             Common::SplitPath(path, nullptr, nullptr, &extension);
             extension = Common::ToLower(extension);
-            if (extension != ".cia" && extension != ".zcia") {
+            if ((extension != ".cia" && extension != ".zcia") || FileUtil::IsDirectory(path)) {
                 return true;
             }
             CiaEntry entry;

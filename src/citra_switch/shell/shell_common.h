@@ -39,6 +39,8 @@ Row* AddCell(brls::Box* box, const std::string& text, const std::string& detail,
              std::function<void()> action);
 
 // An AppletFrame activity
+brls::View* DeferPage(std::function<brls::View*()> create);
+
 brls::Activity* CreatePageActivity(const std::string& title, brls::View* content);
 
 void ShowMessage(const std::string& text);

@@ -28,6 +28,40 @@ struct BackgroundTask {
 
 std::unique_ptr<BackgroundTask> s_task;
 
+constexpr brls::Time PageBuildDelayUsec = 200'000;
+
+class DeferredPage : public brls::Box {
+public:
+    explicit DeferredPage(std::function<brls::View*()> create)
+        : brls::Box(brls::Axis::COLUMN), create(std::move(create)) {}
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override {
+        if (brls::getCPUTimeUsec() - created >= PageBuildDelayUsec) {
+            Build();
+        }
+        brls::Box::draw(vg, x, y, width, height, style, ctx);
+    }
+
+    brls::View* getDefaultFocus() override {
+        Build();
+        return brls::Box::getDefaultFocus();
+    }
+
+private:
+    void Build() {
+        if (!create) {
+            return;
+        }
+        brls::View* page = std::exchange(create, nullptr)();
+        page->setGrow(1);
+        addView(page);
+    }
+
+    std::function<brls::View*()> create;
+    const brls::Time created = brls::getCPUTimeUsec();
+};
+
 } // namespace
 
 NVGcolor ThemeColour(const std::string& name) {
@@ -129,6 +163,10 @@ Row* AddCell(brls::Box* box, const std::string& text, const std::string& detail,
     }
     box->addView(cell);
     return cell;
+}
+
+brls::View* DeferPage(std::function<brls::View*()> create) {
+    return new DeferredPage(std::move(create));
 }
 
 brls::Activity* CreatePageActivity(const std::string& title, brls::View* content) {
