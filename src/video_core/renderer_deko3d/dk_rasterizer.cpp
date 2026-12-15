@@ -906,15 +906,6 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
         return it->second ? &*it->second : nullptr;
     }
 
-    if (shader_worker) {
-        if (const DkShader* shader = CollectShaders(vertex_shaders, hash)) {
-            return shader;
-        }
-        if (!pending_vertex_shaders.insert(hash).second) {
-            return nullptr;
-        }
-    }
-
     Generator::ExtraVSConfig extra{};
     extra.use_clip_planes = false;
     extra.use_geometry_shader = false;
@@ -926,7 +917,6 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
         Generator::GLSL::GenerateVertexShader(pica.vs_setup, config, extra);
 
     if (body.empty()) {
-        pending_vertex_shaders.erase(hash);
         vertex_shaders.emplace(hash, std::nullopt);
         return nullptr;
     }
@@ -939,10 +929,8 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
             source.insert(end, "    for (int i = 0; i < 8; ++i) {\n        gl_ClipDistance[i] = 0.0;\n    }\n");
         }
     }
-    if (shader_worker) {
-        shader_worker->Enqueue(ShaderCompiler::Stage::Vertex, hash, std::move(source), name);
-        return nullptr;
-    }
+    // CPU and GPU depth calculations aren't the same precision, so these must
+    // be compiled inline to prevent Z-fighting
     const auto dksh =
         ShaderCompiler::CompileShader(ShaderCompiler::Stage::Vertex, source, name);
     return InstallShader(ShaderCompiler::Stage::Vertex, hash, dksh);
@@ -966,8 +954,7 @@ const DkShader* RasterizerDeko3D::InstallShader(ShaderCompiler::Stage stage, u64
 const DkShader* RasterizerDeko3D::CollectShaders(
     const std::unordered_map<u64, std::optional<DkShader>>& wanted_map, u64 wanted_hash) {
     for (const auto& result : shader_worker->Collect()) {
-        const bool vertex = result.stage == ShaderCompiler::Stage::Vertex;
-        (vertex ? pending_vertex_shaders : pending_fragment_shaders).erase(result.hash);
+        pending_fragment_shaders.erase(result.hash);
         InstallShader(result.stage, result.hash, result.dksh);
     }
     const auto it = wanted_map.find(wanted_hash);

@@ -47,8 +47,7 @@ private:
 
     std::mutex mutex;
     std::condition_variable cv;
-    std::deque<Job> fragment_jobs;
-    std::deque<Job> vertex_jobs;
+    std::deque<Job> jobs;
     std::vector<Result> results;
     bool stop = false;
     std::thread thread;

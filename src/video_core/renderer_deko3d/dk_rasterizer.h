@@ -174,7 +174,6 @@ private:
     // Decompiled vertex shaders keyed by PicaVSConfig hash.
     std::unordered_map<u64, std::optional<DkShader>> vertex_shaders;
     std::unordered_set<u64> pending_fragment_shaders;
-    std::unordered_set<u64> pending_vertex_shaders;
     std::unique_ptr<ShaderWorker> shader_worker;
     ShaderDiskCache disk_cache;
     std::vector<DkMemBlock> shader_code_arena;
