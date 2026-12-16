@@ -88,12 +88,14 @@ std::vector<u8> DecompressDataZSTD(std::span<const u8> compressed) {
 }
 
 constexpr std::size_t StreamChunkSize = 256 * 1024;
+constexpr std::size_t SinkChunkSize = 1024 * 1024;
 
 struct ZstdOutStreamBuf::Impl {
     Sink sink;
     ZSTD_CCtx* ctx{};
     std::vector<char> staging = std::vector<char>(StreamChunkSize);
-    std::vector<u8> out = std::vector<u8>(ZSTD_CStreamOutSize());
+    std::vector<u8> out = std::vector<u8>(SinkChunkSize);
+    std::size_t out_pos{};
     bool failed{};
 };
 
@@ -122,11 +124,20 @@ bool ZstdOutStreamBuf::Flush(bool end_frame) {
     const ZSTD_EndDirective mode = end_frame ? ZSTD_e_end : ZSTD_e_continue;
     std::size_t remaining;
     do {
-        ZSTD_outBuffer out{impl->out.data(), impl->out.size(), 0};
+        ZSTD_outBuffer out{impl->out.data(), impl->out.size(), impl->out_pos};
         remaining = ZSTD_compressStream2(impl->ctx, &out, &in, mode);
-        if (ZSTD_isError(remaining) || (out.pos != 0 && !impl->sink(impl->out.data(), out.pos))) {
+        if (ZSTD_isError(remaining)) {
             impl->failed = true;
             return false;
+        }
+        impl->out_pos = out.pos;
+        const bool last = end_frame && remaining == 0;
+        if (out.pos == out.size || (last && out.pos != 0)) {
+            if (!impl->sink(impl->out.data(), out.pos)) {
+                impl->failed = true;
+                return false;
+            }
+            impl->out_pos = 0;
         }
     } while (end_frame ? remaining != 0 : in.pos < in.size);
     setp(impl->staging.data(), impl->staging.data() + impl->staging.size());

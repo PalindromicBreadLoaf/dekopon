@@ -66,7 +66,7 @@ class ZstdOutStreamBuf final : public std::streambuf {
 public:
     using Sink = std::function<bool(const u8* data, std::size_t size)>;
 
-    explicit ZstdOutStreamBuf(Sink sink, s32 compression_level = 3);
+    explicit ZstdOutStreamBuf(Sink sink, s32 compression_level = 1);
     ~ZstdOutStreamBuf() override;
 
     [[nodiscard]] bool Finish();
