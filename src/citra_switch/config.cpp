@@ -6,6 +6,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -70,6 +71,7 @@ void WriteUserDirPointer(const std::string& user_dir) {
 SwitchFrontend::SwitchPaths s_paths;
 std::string s_active_user_dir;
 std::string s_inserted_cartridge;
+std::set<std::string> s_hidden_titles;
 std::string s_artic_base_address;
 std::string s_camera_image;
 SwitchFrontend::CameraTarget s_camera_target = SwitchFrontend::CameraTarget::All;
@@ -105,6 +107,21 @@ void ApplyCameraSettings() {
 constexpr const char* kAbsentValue = "\x01" "dekopon-absent";
 
 std::uint64_t s_per_game_id = 0;
+
+std::string HiddenTitlesPath() {
+    return FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir) + "hidden_titles.txt";
+}
+
+void LoadHiddenTitles() {
+    std::string text;
+    FileUtil::ReadFileToString(true, HiddenTitlesPath(), text);
+    s_hidden_titles.clear();
+    for (std::string& line : Common::SplitString(text, '\n')) {
+        if (!line.empty()) {
+            s_hidden_titles.insert(std::move(line));
+        }
+    }
+}
 
 std::string PerGameConfigPath(std::uint64_t program_id) {
     return fmt::format("{}custom/{:016X}.ini",
@@ -388,6 +405,7 @@ int Bootstrap() {
 #endif
 
     s_config = std::make_unique<Config>();
+    LoadHiddenTitles();
 
     // Apply the log filter the config just loaded.
     Common::Log::Filter log_filter;
@@ -429,6 +447,25 @@ void SetPaths(const SwitchPaths& paths) {
         LOG_INFO(Frontend, "Dekopon directory set to {}, applies on the next launch", user_dir);
     }
     SaveConfig();
+}
+
+bool IsTitleHidden(const std::string& path) {
+    return s_hidden_titles.contains(path);
+}
+
+void SetTitleHidden(const std::string& path, bool hidden) {
+    if (hidden) {
+        s_hidden_titles.insert(path);
+    } else {
+        s_hidden_titles.erase(path);
+    }
+    std::string text;
+    for (const std::string& title : s_hidden_titles) {
+        text += title + '\n';
+    }
+    const std::string file = HiddenTitlesPath();
+    FileUtil::CreateFullPath(file);
+    FileUtil::WriteStringToFile(true, file, text);
 }
 
 const std::string& GetInsertedCartridge() {

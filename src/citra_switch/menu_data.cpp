@@ -30,6 +30,7 @@
 #include "core/hle/service/fs/archive.h"
 #include "core/loader/loader.h"
 #include "core/loader/smdh.h"
+#include "core/system_titles.h"
 
 namespace SwitchFrontend {
 
@@ -41,6 +42,14 @@ constexpr std::uint64_t kTidHighDemo = 0x0004000200000000ULL;
 constexpr std::uint64_t kTidHighUpdate = 0x0004000E00000000ULL;
 constexpr std::uint64_t kTidHighDlc = 0x0004008C00000000ULL;
 constexpr std::uint64_t kTidHighSystemApplication = 0x0004001000000000ULL;
+
+// These boot an empty program which crashes immediately
+constexpr std::array<std::uint64_t, 4> kHiddenTitles{
+    0x000400102002C800ULL,
+    0x000400102002CF00ULL,
+    0x000400102002D000ULL,
+    0x000400102002D700ULL,
+};
 
 // Don't scan updates/dlcs into the library window.
 constexpr std::array<std::uint64_t, 2> kLibraryTidHighs{kTidHighApplication, kTidHighDemo};
@@ -406,6 +415,23 @@ bool ParseTidLow(const std::string& name, std::uint32_t& out) {
     return true;
 }
 
+void AddInstalledTitle(Service::FS::MediaType media, std::uint64_t tid,
+                       std::vector<GameEntry>& out, ScanCache& cache) {
+    const std::string content = Service::AM::GetTitleContentPath(media, tid);
+    if (content.empty() || !FileUtil::Exists(content)) {
+        return;
+    }
+    GameEntry entry;
+    if (!cache.TryLoadCached(content, fmt::format("{:016X}", tid), entry)) {
+        return;
+    }
+    entry.installed = true;
+    if (entry.program_id == 0) {
+        entry.program_id = tid;
+    }
+    out.push_back(std::move(entry));
+}
+
 // Adds the titles under one title-high folder of a media's title tree.
 void ScanInstalledHigh(Service::FS::MediaType media, std::uint64_t high,
                        std::vector<GameEntry>& out, ScanCache& cache) {
@@ -421,22 +447,7 @@ void ScanInstalledHigh(Service::FS::MediaType media, std::uint64_t high,
             if (!ParseTidLow(virtual_name, low)) {
                 return true;
             }
-            const std::uint64_t tid = high | low;
-            // Resolves the boot content through the title's TMD, so it picks the same .app
-            // the loader would boot.
-            const std::string content = Service::AM::GetTitleContentPath(media, tid);
-            if (content.empty() || !FileUtil::Exists(content)) {
-                return true;
-            }
-            GameEntry entry;
-            if (!cache.TryLoadCached(content, fmt::format("{:016X}", tid), entry)) {
-                return true;
-            }
-            entry.installed = true;
-            if (entry.program_id == 0) {
-                entry.program_id = tid;
-            }
-            out.push_back(std::move(entry));
+            AddInstalledTitle(media, high | low, out, cache);
             return true;
         });
 }
@@ -448,6 +459,19 @@ void ScanInstalled(std::vector<GameEntry>& out, ScanCache& cache) {
         ScanInstalledHigh(Service::FS::MediaType::SDMC, high, out, cache);
     }
     ScanInstalledHigh(Service::FS::MediaType::NAND, kTidHighSystemApplication, out, cache);
+
+    std::uint64_t previous_tid = 0;
+    for (u32 region = 0; region < Core::NUM_SYSTEM_TITLE_REGIONS; ++region) {
+        const std::uint64_t tid = Core::GetHomeMenuTitleId(region);
+        if (tid != previous_tid) {
+            const std::size_t count = out.size();
+            AddInstalledTitle(Service::FS::MediaType::NAND, tid, out, cache);
+            if (out.size() != count) {
+                out.back().title = "HOME Menu";
+            }
+        }
+        previous_tid = tid;
+    }
 }
 
 // Reads a CIA's header and TMD
@@ -754,6 +778,9 @@ std::vector<GameEntry> ScanGames() {
         ScanDirectory(paths.roms_dir_2, games, 0, paths.scan_recursive, cache);
     }
     ScanInstalled(games, cache);
+    std::erase_if(games, [](const GameEntry& game) {
+        return std::ranges::find(kHiddenTitles, game.program_id) != kHiddenTitles.end();
+    });
     cache.Save();
     LOG_INFO(Frontend, "Scanned {} games in {} ms ({} files from cache, {} opened)", games.size(),
              std::chrono::duration_cast<std::chrono::milliseconds>(

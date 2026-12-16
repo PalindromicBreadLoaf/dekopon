@@ -348,6 +348,12 @@ private:
             });
         }
 
+        hide_cell = AddCell(box, "Library", HiddenText(), [this] {
+            SetTitleHidden(game.path, !IsTitleHidden(game.path));
+            hide_cell->setDetailText(HiddenText());
+            ++s_generation;
+        });
+
         const TitleDetails details = GetTitleDetails(g);
         AddHeader(box, "Details");
         if (!g.publisher.empty()) {
@@ -383,8 +389,14 @@ private:
                                                    : "Not inserted. Press A to insert it.";
     }
 
+    std::string HiddenText() const {
+        return IsTitleHidden(game.path) ? "Hidden (Press A to unhide it)"
+                                        : "Shown (Press A to hide it)";
+    }
+
     GameEntry game;
     brls::Box* box{};
+    Row* hide_cell{};
     Row* settings_cell{};
     Row* cart_cell{};
 };
@@ -543,7 +555,7 @@ private:
         const auto it = std::find_if(s_games.begin(), s_games.end(), [](const GameEntry& g) {
             return g.path == s_focus_path;
         });
-        return it == s_games.end() ? nullptr : &*it;
+        return it == s_games.end() || IsTitleHidden(it->path) ? nullptr : &*it;
     }
 
     void OnRunLoop() {
@@ -576,7 +588,12 @@ private:
 
         const std::string needle = ToLowerAscii(s_search);
         GameCell* focus = nullptr;
+        bool focus_next = false;
         for (const GameEntry& game : s_games) {
+            if (IsTitleHidden(game.path)) {
+                focus_next |= game.path == s_focus_path;
+                continue;
+            }
             if (!needle.empty() && ToLowerAscii(game.title).find(needle) == std::string::npos) {
                 continue;
             }
@@ -593,9 +610,13 @@ private:
             });
             list->addView(cell);
             cells.push_back(cell);
-            if (!focus || game.path == s_focus_path) {
+            if (!focus || focus_next || game.path == s_focus_path) {
                 focus = cell;
+                focus_next = false;
             }
+        }
+        if (focus_next && !cells.empty()) {
+            focus = cells.back();
         }
         UpdateStatus();
 
@@ -607,6 +628,9 @@ private:
             } else if (!needle.empty()) {
                 placeholder->setText("No title matches \"" + s_search + "\"");
                 placeholder->setDetailText("Y to search again");
+            } else if (!s_games.empty()) {
+                placeholder->setText("Every title is hidden");
+                placeholder->setDetailText("Unhide them from Menu > Library");
             } else {
                 placeholder->setText("No games found");
                 placeholder->setDetailText(GetPaths().roms_dir);
@@ -730,12 +754,17 @@ class LibraryToolsView : public brls::Box {
 public:
     LibraryToolsView() : brls::Box(brls::Axis::COLUMN) {
         setGrow(1);
-        auto* box = CreatePageBox();
+        box = CreatePageBox();
         auto* scroll = WrapPage(box);
         scroll->setGrow(1);
         addView(scroll);
+        Rebuild();
+    }
 
-        AddCell(box, "Rescan Library", "Looks for new and removed titles", [] {
+private:
+    void Rebuild(bool give_focus = false) {
+        box->clearViews();
+        brls::View* rescan = AddCell(box, "Rescan Library", "Looks for new and removed titles", [] {
             Library::Rescan();
             brls::Application::notify("Rescanning the library");
         });
@@ -754,7 +783,29 @@ public:
         });
         AddNote(box, "Covers come from GameTDB and are kept in " + GetActiveUserDir() +
                          "cache/covers/.");
+
+        AddHeader(box, "Hidden Titles");
+        bool any_hidden = false;
+        for (const GameEntry& game : s_games) {
+            if (!IsTitleHidden(game.path)) {
+                continue;
+            }
+            any_hidden = true;
+            AddCell(box, game.title, "Press A to show it", [this, path = game.path] {
+                SetTitleHidden(path, false);
+                ++s_generation;
+                Rebuild(true);
+            });
+        }
+        if (!any_hidden) {
+            AddNote(box, "To hide a title press X on it in the library.");
+        }
+        if (give_focus) {
+            brls::Application::giveFocus(rescan);
+        }
     }
+
+    brls::Box* box{};
 };
 
 void ReportUsbChange() {

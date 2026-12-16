@@ -39,6 +39,10 @@ const SwitchPaths& GetPaths();
 // Persists `paths`. The ROM folders and scan_recursive apply to the next scan.
 void SetPaths(const SwitchPaths& paths);
 
+// Titles left out of the list view
+bool IsTitleHidden(const std::string& path);
+void SetTitleHidden(const std::string& path, bool hidden);
+
 // Cartridge image exposed to software launched from the emulated HOME Menu.
 const std::string& GetInsertedCartridge();
 void SetInsertedCartridge(const std::string& path);
