@@ -353,13 +353,11 @@ void ApplyPreset(SwitchFrontend::SettingsPreset preset) {
     v.shaders_accurate_mul = false;
     v.disable_right_eye_render = true;
     SwitchFrontend::SetMovieThrottleEnabled(true);
+    v.fastmem = true;
     if (preset == SettingsPreset::Performance) {
         return;
     }
 
-    // The arena stays off outside Ultra while it is being investigated.
-    v.fastmem = true;
-    v.anisotropic_filtering = Settings::AnisotropicFiltering::Off;
     v.skip_slow_draw = true;
     v.skip_texture_copy = true;
     v.skip_cpu_write = true;
@@ -404,7 +402,12 @@ int Bootstrap() {
         FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir) + "stock_clocks.txt");
 #endif
 
+    const bool first_boot =
+        !FileUtil::Exists(FileUtil::GetUserPath(FileUtil::UserPath::ConfigDir) + "config.ini");
     s_config = std::make_unique<Config>();
+    if (first_boot) {
+        ApplyPreset(SwitchFrontend::SettingsPreset::Performance);
+    }
     LoadHiddenTitles();
 
     // Apply the log filter the config just loaded.

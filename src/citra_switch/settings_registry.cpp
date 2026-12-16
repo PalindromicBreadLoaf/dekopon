@@ -1077,9 +1077,10 @@ void BuildEnhancements(std::vector<SettingEntry>& out) {
     t << Choice({"Texture Sampling", "Overrides how the game asked its textures to be sampled.",
                  EntryFlag::None, QuickSection::Graphics},
                 v.texture_sampling, kTextureSamplingNames);
-    t << Choice({"Anisotropic Filtering", "Sharpens textures viewed at a steep angle.",
-                 EntryFlag::None, QuickSection::Graphics},
-                v.anisotropic_filtering, kAnisotropyNames);
+    t << WithDefault(Choice({"Anisotropic Filtering", "Sharpens textures viewed at a steep angle.",
+                             EntryFlag::None, QuickSection::Graphics},
+                            v.anisotropic_filtering, kAnisotropyNames),
+                     "0");
 
     t.Group("Custom Textures");
     t.Ini("Utility");
