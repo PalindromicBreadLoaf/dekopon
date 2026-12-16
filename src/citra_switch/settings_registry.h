@@ -49,6 +49,7 @@ const char* QuickSectionName(QuickSection section);
 enum class SettingsModal {
     None,
     LayoutCycle,
+    CustomLayouts,
     ControllerMap,
     LogFilter,
     ResetDefaults,

@@ -23,6 +23,7 @@
 #include "common/string_util.h"
 #include "citra_switch/camera/still_image_camera.h"
 #include "citra_switch/config.h"
+#include "citra_switch/custom_layouts.h"
 #include "citra_switch/settings_registry.h"
 #include "citra_switch/input.h"
 #include "citra_switch/overlay_menu.h"
@@ -179,6 +180,7 @@ private:
 
     void ReadValues() {
         ReadRegistry();
+        SwitchFrontend::LoadCustomLayouts();
 
         if (Settings::values.render_3d.GetValue() == Settings::StereoRenderOption::Off) {
             Settings::values.factor_3d = 0;

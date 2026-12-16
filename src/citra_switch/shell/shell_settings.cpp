@@ -12,6 +12,7 @@
 #include <borealis/views/cells/cell_bool.hpp>
 
 #include "citra_switch/config.h"
+#include "citra_switch/custom_layouts.h"
 #include "citra_switch/input.h"
 #include "citra_switch/settings_menu.h"
 #include "citra_switch/shell/shell_common.h"
@@ -98,6 +99,41 @@ void OpenLayoutCycle() {
         box->addView(cell);
     }
     brls::Application::pushActivity(CreatePageActivity("Layout cycle", WrapPage(box)));
+}
+
+void OpenCustomLayouts() {
+    auto* box = CreatePageBox();
+    AddNote(box,
+            "Draw a layout while playing a game from Quick Menu > Display > Layout Editor. "
+            "Saved layouts join the standard rotation list once you create them.");
+    for (int slot = 0; slot < kNumCustomLayouts; ++slot) {
+        const auto describe = [slot] {
+            return std::string{LayoutOrientationName(GetCustomLayout(slot).orientation)};
+        };
+        Row* cell = AddCell(box, CustomLayoutName(slot), describe(), {});
+        cell->registerClickAction([slot, cell, describe](brls::View*) {
+            ShowDropdown(CustomLayoutName(slot), {"Rename", "Reset to default"}, 0,
+                         [slot, cell, describe](int choice) {
+                             CustomLayout layout = GetCustomLayout(slot);
+                             if (choice == 0) {
+                                 PromptInto("Layout name", "Name this layout", layout.name, 24,
+                                            [&](const std::string& text) {
+                                                layout.name = text;
+                                            });
+                             } else {
+                                 layout = {};
+                                 layout.name = "Custom " + std::to_string(slot + 1);
+                                 ApplyPresetTo(layout, LayoutPreset::Stack);
+                             }
+                             SetCustomLayout(slot, layout);
+                             SaveCustomLayouts();
+                             cell->setText(CustomLayoutName(slot));
+                             cell->setDetailText(describe());
+                         });
+            return true;
+        });
+    }
+    brls::Application::pushActivity(CreatePageActivity("Custom layouts", WrapPage(box)));
 }
 
 class RemapCell : public Row {
@@ -230,6 +266,9 @@ void OpenSettingsModal(SettingsModal modal) {
     switch (modal) {
     case SettingsModal::LayoutCycle:
         OpenLayoutCycle();
+        break;
+    case SettingsModal::CustomLayouts:
+        OpenCustomLayouts();
         break;
     case SettingsModal::ControllerMap:
         brls::Application::pushActivity(CreatePageActivity("Controller mapping", new RemapPage()));

@@ -1468,18 +1468,20 @@ void RendererVulkan::DrawScreens(Frame* frame, const Layout::FramebufferLayout& 
     ApplySecondLayerOpacity(1.0f);
 
     if (!Settings::values.swap_screen.GetValue()) {
+        if (layout.top_opacity < 1) {
+            ApplySecondLayerOpacity(layout.top_opacity);
+        }
         DrawTopScreen(layout, top_screen);
         draw_info.layer = 0;
+        ApplySecondLayerOpacity(layout.bottom_opacity);
+        DrawBottomScreen(layout, bottom_screen);
+    } else {
         if (layout.bottom_opacity < 1) {
             ApplySecondLayerOpacity(layout.bottom_opacity);
         }
         DrawBottomScreen(layout, bottom_screen);
-    } else {
-        DrawBottomScreen(layout, bottom_screen);
         draw_info.layer = 0;
-        if (layout.top_opacity < 1) {
-            ApplySecondLayerOpacity(layout.top_opacity);
-        }
+        ApplySecondLayerOpacity(layout.top_opacity);
         DrawTopScreen(layout, top_screen);
     }
 

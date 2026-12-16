@@ -15,6 +15,7 @@
 #include "audio_core/dsp_interface.h"
 #include "citra_switch/config.h"
 #include "citra_switch/input.h"
+#include "citra_switch/layout_editor.h"
 #include "citra_switch/menu_data.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/settings_menu.h"
@@ -784,8 +785,15 @@ SettingEntry LayoutCycleEntry() {
     PersistLocal<int>(
         entry, "layout_cycle_mask", [] { return static_cast<int>(GetLayoutCycleMask()); },
         [](int mask) { SetLayoutCycleMask(static_cast<std::uint32_t>(mask)); },
-        (1 << GetScreenLayoutCount()) - 1);
+        (1 << GetBuiltinScreenLayoutCount()) - 1);
     return entry;
+}
+
+SettingEntry CustomLayoutsEntry() {
+    return Modal({"Custom Layouts",
+                  "Rename or reset the four custom layouts. Draw them while running game. "
+                  "Quick Menu > Display > Layout Editor."},
+                 SettingsModal::CustomLayouts, [] { return std::string{}; });
 }
 
 SettingEntry ClearShaderCacheEntry() {
@@ -836,6 +844,21 @@ SettingEntry ScreenLayoutEntry() {
     entry.id = "Screen Layout";
     entry.value = [] { return std::string{CurrentScreenLayoutName()}; };
     entry.step = [](int dir) { StepScreenLayout(dir); };
+    return entry;
+}
+
+SettingEntry LayoutEditorEntry() {
+    SettingEntry entry =
+        Base({"Layout Editor",
+              "Drag and resize the screens on the touchscreen and save them as a custom layout.",
+              EntryFlag::QuickOnly, QuickSection::Display});
+    entry.id = "Layout Editor";
+    entry.value = [] { return std::string{}; };
+    entry.step = [](int dir) {
+        if (dir >= 0) {
+            OpenLayoutEditor();
+        }
+    };
     return entry;
 }
 
@@ -1137,6 +1160,8 @@ void BuildLayout(std::vector<SettingEntry>& out) {
 
     t.Group("Screens");
     t << ScreenLayoutEntry();
+    t << LayoutEditorEntry();
+    t << CustomLayoutsEntry();
     t << SwapScreensEntry();
     t.Ini("Layout");
     t << Relayout(Number({"Screen Gap", "Space left between the two screens.", EntryFlag::None,

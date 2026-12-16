@@ -24,6 +24,8 @@ add_executable(citra_switch
     config.h
     covers.cpp
     covers.h
+    custom_layouts.cpp
+    custom_layouts.h
     emu_window.cpp
     emu_window.h
     emulation.cpp
@@ -36,6 +38,8 @@ add_executable(citra_switch
     horizon_sys_stubs.cpp
     input.cpp
     input.h
+    layout_editor.cpp
+    layout_editor.h
     menu_data.cpp
     menu_data.h
     overlay_menu.cpp

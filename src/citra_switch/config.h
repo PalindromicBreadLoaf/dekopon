@@ -244,6 +244,15 @@ const char* CurrentScreenLayoutName();
 // The number of screen layout presets R3 and the quick menu can select.
 int GetScreenLayoutCount();
 
+// The presets before the custom layouts.
+int GetBuiltinScreenLayoutCount();
+
+// Which preset is showing.
+int GetScreenLayoutIndex();
+void SetScreenLayoutIndex(int index);
+
+void ActivateCustomLayout(int slot);
+
 // The display name of preset `index` or "" if out of range.
 const char* GetScreenLayoutName(int index);
 

@@ -921,28 +921,36 @@ void RendererDeko3D::DrawScreens(FrameContext& frame, const Layout::FramebufferL
         dkCmdBufBindShaders(frame.cmdbuf, DkStageFlag_GraphicsMask, shaders, 2);
     }
 
-    const auto set_opacity = [&frame](float alpha) {
-        if (alpha >= 1.0f) {
+    bool blending = false;
+    const auto set_opacity = [&frame, &blending](float alpha) {
+        if (alpha >= 1.0f && !blending) {
             return;
         }
         DkColorState color_state;
         dkColorStateDefaults(&color_state);
-        dkColorStateSetBlendEnable(&color_state, 0, true);
         DkBlendState blend_state;
         dkBlendStateDefaults(&blend_state);
-        dkBlendStateSetFactors(&blend_state, DkBlendFactor_ConstAlpha,
-                               DkBlendFactor_InvConstAlpha, DkBlendFactor_ConstAlpha,
-                               DkBlendFactor_InvConstAlpha);
+        blending = alpha < 1.0f;
+        if (blending) {
+            dkColorStateSetBlendEnable(&color_state, 0, true);
+            dkBlendStateSetFactors(&blend_state, DkBlendFactor_ConstAlpha,
+                                   DkBlendFactor_InvConstAlpha, DkBlendFactor_ConstAlpha,
+                                   DkBlendFactor_InvConstAlpha);
+        }
         dkCmdBufBindColorState(frame.cmdbuf, &color_state);
         dkCmdBufBindBlendStates(frame.cmdbuf, 0, &blend_state, 1);
-        dkCmdBufSetBlendConst(frame.cmdbuf, 0.0f, 0.0f, 0.0f, alpha);
+        if (blending) {
+            dkCmdBufSetBlendConst(frame.cmdbuf, 0.0f, 0.0f, 0.0f, alpha);
+        }
     };
 
     if (!Settings::values.swap_screen.GetValue()) {
+        set_opacity(layout.top_opacity);
         DrawScreen(frame, layout, false, layout.top_screen);
         set_opacity(layout.bottom_opacity);
         DrawScreen(frame, layout, true, layout.bottom_screen);
     } else {
+        set_opacity(layout.bottom_opacity);
         DrawScreen(frame, layout, true, layout.bottom_screen);
         set_opacity(layout.top_opacity);
         DrawScreen(frame, layout, false, layout.top_screen);

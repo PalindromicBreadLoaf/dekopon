@@ -21,12 +21,51 @@ struct OverlayMenuItem {
     bool is_header{};
 };
 
+// Half the side of a drag handle as a fraction of the canvas' short edge.
+constexpr float OverlayEditorHandleHalf = 0.026f;
+
+struct OverlayEditorBox {
+    float x{};
+    float y{};
+    float w{};
+    float h{};
+    bool selected{};
+    bool top_screen{};
+    std::string label;
+};
+
+struct OverlayEditorButton {
+    float x{};
+    float y{};
+    float w{};
+    float h{};
+    bool active{};
+    std::string label;
+};
+
+struct OverlayEditorGuide {
+    bool vertical{};
+    float position{};
+};
+
+struct OverlayEditorView {
+    bool active{};
+    u32 rotation{}; // Clockwise degrees from canvas to panel.
+    std::vector<OverlayEditorBox> boxes; // Back to front.
+    std::vector<OverlayEditorButton> buttons;
+    std::vector<OverlayEditorGuide> guides;
+    std::string readout;
+    std::string hint;
+};
+
 struct OverlayMenuState {
     bool visible{};
     std::string title;
     std::vector<OverlayMenuItem> items;
     int selected{};
     std::string hint; // Footer help text.
+    int rotation_override{-1};
+    OverlayEditorView editor;
 };
 
 // Clockwise rotation the renderer applies to everything it draws over the game.

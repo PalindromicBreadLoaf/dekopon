@@ -15,6 +15,7 @@
 
 #include "citra_switch/applets/swkbd.h"
 #include "citra_switch/config.h"
+#include "citra_switch/custom_layouts.h"
 #include "citra_switch/emu_window.h"
 #include "citra_switch/horizon_heap.h"
 #include "common/file_util.h"
@@ -130,6 +131,9 @@ constexpr std::array<ScreenLayoutPreset, 10> s_layout_presets{{
      Settings::SmallScreenPosition::BottomRight, "Bottom screen overlay"},
 }};
 
+constexpr int kNumBuiltinLayouts = static_cast<int>(s_layout_presets.size());
+constexpr int kNumLayouts = kNumBuiltinLayouts + kNumCustomLayouts;
+
 // Anchors the overlaid screen can snap to.
 constexpr std::array<const char*, 8> s_overlay_position_names{
     "Top right",  "Middle right", "Bottom right", "Top left",
@@ -147,11 +151,23 @@ constexpr int kScreenGapStep = 4;
 std::size_t s_layout_index = 0;
 
 // Bitmask of presets R3 cycles through. Bit i set means preset i is in the rotation.
-std::atomic<std::uint32_t> s_layout_cycle_mask{(1u << s_layout_presets.size()) - 1};
+// The custom layouts start out of the rotation until the player makes one.
+std::atomic<std::uint32_t> s_layout_cycle_mask{(1u << kNumBuiltinLayouts) - 1};
 
 // Applies the preset at s_layout_index and requests a framebuffer relayout.
 void ApplyCurrentLayout() {
+    if (s_layout_index >= static_cast<std::size_t>(kNumBuiltinLayouts)) {
+        const int slot = static_cast<int>(s_layout_index) - kNumBuiltinLayouts;
+        SetActiveCustomLayout(slot);
+        Settings::values.layout_option = Settings::LayoutOption::CustomLayout;
+        s_layout_update_pending.store(true, std::memory_order_release);
+        LOG_INFO(Frontend, "Screen layout: {}", CustomLayoutName(slot));
+        return;
+    }
     const ScreenLayoutPreset& preset = s_layout_presets[s_layout_index];
+    SetActiveCustomLayout(-1);
+    Settings::values.custom_top_opacity = 100;
+    Settings::values.custom_bottom_opacity = 100;
     Settings::values.layout_option = preset.layout;
     Settings::values.swap_screen = preset.swap_screen;
     Settings::values.upright_screen = preset.upright_screen;
@@ -165,6 +181,11 @@ void ApplyCurrentLayout() {
 // report stays truthful after a swap lands on another preset's arrangement.
 void SyncLayoutIndex() {
     const auto& v = Settings::values;
+    if (const int slot = GetActiveCustomLayout();
+        slot >= 0 && v.layout_option.GetValue() == Settings::LayoutOption::CustomLayout) {
+        s_layout_index = static_cast<std::size_t>(kNumBuiltinLayouts + slot);
+        return;
+    }
     for (std::size_t i = 0; i < s_layout_presets.size(); ++i) {
         const ScreenLayoutPreset& preset = s_layout_presets[i];
         if (preset.layout == v.layout_option.GetValue() &&
@@ -354,6 +375,10 @@ void EmuThread(std::string path) {
     LOG_INFO(Frontend, "Emulation started (program id {:016X})", program_id);
     while (!s_stop) {
         if (s_layout_update_pending.exchange(false, std::memory_order_acq_rel)) {
+            if (const EmuWindow_Switch* output = GetEmuWindow()) {
+                const auto [width, height] = output->GetTargetFramebufferSize();
+                ApplyActiveCustomLayout(width, height);
+            }
             system.GPU().UpdateCurrentFramebufferLayout();
             Core::PerfStats::game_frames_updated = true;
         }
@@ -474,10 +499,8 @@ void StepScreenLayout(int delta) {
         return;
     }
 
-    const int count = static_cast<int>(s_layout_presets.size());
-    s_layout_index = static_cast<std::size_t>(((static_cast<int>(s_layout_index) + delta) % count +
-                                               count) %
-                                              count);
+    s_layout_index = static_cast<std::size_t>(
+        ((static_cast<int>(s_layout_index) + delta) % kNumLayouts + kNumLayouts) % kNumLayouts);
     ApplyCurrentLayout();
 }
 
@@ -564,10 +587,9 @@ void CycleScreenLayout() {
     }
 
     const std::uint32_t mask = s_layout_cycle_mask.load(std::memory_order_relaxed);
-    const int count = static_cast<int>(s_layout_presets.size());
     // Advance to the next preset that is enabled in R3's rotation.
-    for (int step = 1; step <= count; ++step) {
-        const int idx = (static_cast<int>(s_layout_index) + step) % count;
+    for (int step = 1; step <= kNumLayouts; ++step) {
+        const int idx = (static_cast<int>(s_layout_index) + step) % kNumLayouts;
         if ((mask & (1u << idx)) != 0) {
             s_layout_index = static_cast<std::size_t>(idx);
             ApplyCurrentLayout();
@@ -588,6 +610,12 @@ void SetFastForward(bool enabled) {
 void ToggleSwapScreens() {
     auto& system = Core::System::GetInstance();
     if (!system.IsPoweredOn()) {
+        return;
+    }
+
+    if (GetActiveCustomLayout() >= 0) {
+        ToggleCustomLayoutSwap();
+        s_layout_update_pending.store(true, std::memory_order_release);
         return;
     }
 
@@ -621,19 +649,47 @@ void SetFullscreenStretchEnabled(bool enabled) {
     }
 }
 
+const char* GetScreenLayoutName(int index) {
+    static std::array<std::string, kNumCustomLayouts> custom_names;
+    if (index < 0 || index >= kNumLayouts) {
+        return "";
+    }
+    if (index < kNumBuiltinLayouts) {
+        return s_layout_presets[index].name;
+    }
+    std::string& name = custom_names[static_cast<std::size_t>(index - kNumBuiltinLayouts)];
+    name = CustomLayoutName(index - kNumBuiltinLayouts);
+    return name.c_str();
+}
+
 const char* CurrentScreenLayoutName() {
-    return s_layout_presets[s_layout_index].name;
+    return GetScreenLayoutName(static_cast<int>(s_layout_index));
 }
 
 int GetScreenLayoutCount() {
-    return static_cast<int>(s_layout_presets.size());
+    return kNumLayouts;
 }
 
-const char* GetScreenLayoutName(int index) {
-    if (index < 0 || index >= static_cast<int>(s_layout_presets.size())) {
-        return "";
+int GetBuiltinScreenLayoutCount() {
+    return kNumBuiltinLayouts;
+}
+
+int GetScreenLayoutIndex() {
+    return static_cast<int>(s_layout_index);
+}
+
+void SetScreenLayoutIndex(int index) {
+    if (index < 0 || index >= kNumLayouts) {
+        return;
     }
-    return s_layout_presets[index].name;
+    s_layout_index = static_cast<std::size_t>(index);
+    ApplyCurrentLayout();
+}
+
+void ActivateCustomLayout(int slot) {
+    if (slot >= 0 && slot < kNumCustomLayouts) {
+        SetScreenLayoutIndex(kNumBuiltinLayouts + slot);
+    }
 }
 
 std::uint32_t GetLayoutCycleMask() {
@@ -641,7 +697,7 @@ std::uint32_t GetLayoutCycleMask() {
 }
 
 void SetLayoutCycleMask(std::uint32_t mask) {
-    const std::uint32_t all = (1u << s_layout_presets.size()) - 1;
+    const std::uint32_t all = (1u << kNumLayouts) - 1;
     s_layout_cycle_mask.store(mask & all, std::memory_order_relaxed);
 }
 

@@ -475,6 +475,14 @@ FramebufferLayout CustomFrameLayout(u32 width, u32 height, bool is_swapped, bool
     if (!is_portrait_mode && opacity_value < 1) {
         is_swapped ? res.top_opacity = opacity_value : res.bottom_opacity = opacity_value;
     }
+    const u16 top_opacity = Settings::values.custom_top_opacity.GetValue();
+    const u16 bottom_opacity = Settings::values.custom_bottom_opacity.GetValue();
+    if (top_opacity < 100) {
+        res.top_opacity = top_opacity / 100.0f;
+    }
+    if (bottom_opacity < 100) {
+        res.bottom_opacity = bottom_opacity / 100.0f;
+    }
 
     const u16 top_x = is_portrait_mode ? Settings::values.custom_portrait_top_x.GetValue()
                                        : Settings::values.custom_top_x.GetValue();

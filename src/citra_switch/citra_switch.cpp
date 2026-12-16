@@ -17,6 +17,7 @@
 #include "citra_switch/config.h"
 #include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
+#include "citra_switch/layout_editor.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/shell/shell.h"
 #include "citra_switch/usb_storage.h"
@@ -303,7 +304,45 @@ void RunGame(PadState& pad, const std::string& rom) {
             SwitchFrontend::UpdateInput(menu_open || chord_edge ? SwitchFrontend::InputState{}
                                                                 : guest_state);
 
-            if (menu_open && !chord_edge) {
+            if (menu_open && !chord_edge && SwitchFrontend::IsLayoutEditorActive()) {
+                namespace Btn = SwitchFrontend::EditorButton;
+                const auto bits = [](u64 buttons) {
+                    struct Map {
+                        u64 source;
+                        std::uint32_t bit;
+                    };
+                    constexpr Map map[] = {
+                        {HidNpadButton_Up, Btn::Up},     {HidNpadButton_Down, Btn::Down},
+                        {HidNpadButton_Left, Btn::Left}, {HidNpadButton_Right, Btn::Right},
+                        {HidNpadButton_A, Btn::A},       {HidNpadButton_B, Btn::B},
+                        {HidNpadButton_X, Btn::X},       {HidNpadButton_Y, Btn::Y},
+                        {HidNpadButton_L, Btn::L},       {HidNpadButton_R, Btn::R},
+                        {HidNpadButton_ZL, Btn::ZL},     {HidNpadButton_ZR, Btn::ZR},
+                        {HidNpadButton_Plus, Btn::Plus},
+                    };
+                    std::uint32_t out = 0;
+                    for (const Map& m : map) {
+                        if ((buttons & m.source) != 0) {
+                            out |= m.bit;
+                        }
+                    }
+                    return out;
+                };
+#ifdef __SWITCH2__
+                constexpr float kTouchW = 1920.0f;
+                constexpr float kTouchH = 1080.0f;
+#else
+                constexpr float kTouchW = 1280.0f;
+                constexpr float kTouchH = 720.0f;
+#endif
+                SwitchFrontend::UpdateLayoutEditor({
+                    .touching = state.touch_pressed,
+                    .touch_x = static_cast<float>(state.touch_x) / kTouchW,
+                    .touch_y = static_cast<float>(state.touch_y) / kTouchH,
+                    .held = bits(held),
+                    .pressed = bits(pressed),
+                });
+            } else if (menu_open && !chord_edge) {
                 const SwitchFrontend::MenuDirections dpad = SwitchFrontend::RotateMenuDirections({
                     .up = (pressed & HidNpadButton_Up) != 0,
                     .down = (pressed & HidNpadButton_Down) != 0,

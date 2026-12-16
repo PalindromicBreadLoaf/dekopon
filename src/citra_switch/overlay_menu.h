@@ -46,6 +46,8 @@ void ToggleQuickMenu();
 void QuickSaveState();
 void QuickLoadState();
 
+void RepaintQuickMenu();
+
 // Applies one navigation frame, updates the live settings, and repaints the overlay.
 QuickMenuAction UpdateQuickMenu(const QuickMenuNav& nav);
 

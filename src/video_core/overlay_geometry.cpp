@@ -31,8 +31,8 @@ struct OverlayCanvas {
     }
 };
 
-OverlayCanvas MakeOverlayCanvas(const Layout::FramebufferLayout& layout) {
-    const u32 rotation = GetOverlayRotation();
+OverlayCanvas MakeOverlayCanvas(const Layout::FramebufferLayout& layout,
+                                u32 rotation = GetOverlayRotation()) {
     const bool upright = rotation == 90 || rotation == 270;
     return {static_cast<float>(upright ? layout.height : layout.width),
             static_cast<float>(upright ? layout.width : layout.height), rotation};
@@ -287,11 +287,13 @@ static OverlayGeometry BuildToastOverlayForEye(const Layout::FramebufferLayout& 
 
 static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayout& layout,
                                       const OverlayMenuState& state) {
-    if (!state.visible) {
+    if (!state.visible || (state.items.empty() && state.title.empty())) {
         return {};
     }
 
-    const OverlayCanvas canvas = MakeOverlayCanvas(layout);
+    const OverlayCanvas canvas = MakeOverlayCanvas(
+        layout, state.rotation_override >= 0 ? static_cast<u32>(state.rotation_override)
+                                              : GetOverlayRotation());
     const float w = canvas.width;
     const float h = canvas.height;
     if (w <= 0.0f || h <= 0.0f) {
@@ -326,8 +328,14 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
     const float inner_w = std::max({max_row_w, OverlayBuilder::Measure(state.title, title_scale),
                                     OverlayBuilder::Measure(state.hint, scale)});
     const float panel_w = std::clamp(inner_w + 2.0f * pad, 0.35f * w, 0.92f * w);
-    const float panel_h =
-        pad + title_line_h + sep_gap + static_cast<float>(n) * row_h + sep_gap + footer_h + pad;
+    const float chrome_h = pad + title_line_h + sep_gap + sep_gap + footer_h + pad;
+    const int max_rows = std::max(1, static_cast<int>((0.94f * h - chrome_h) / row_h));
+    const int visible = std::min(n, max_rows);
+    const int first = n > visible
+                          ? std::clamp(state.selected - visible / 2, 0, n - visible)
+                          : 0;
+    const int last = first + visible;
+    const float panel_h = chrome_h + static_cast<float>(visible) * row_h;
     const float panel_x0 = std::round((w - panel_w) / 2.0f);
     const float panel_y0 = std::round((h - panel_h) / 2.0f);
     const float panel_x1 = panel_x0 + panel_w;
@@ -371,7 +379,7 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
     const float underline_y = std::round(pen_y);
     pen_y += sep_gap * 0.5f;
     const float rows_top = pen_y;
-    pen_y = rows_top + static_cast<float>(n) * row_h + sep_gap * 0.5f;
+    pen_y = rows_top + static_cast<float>(visible) * row_h + sep_gap * 0.5f;
     const float footer_line_y = std::round(pen_y);
     pen_y += sep_gap * 0.5f;
     const float footer_y = pen_y;
@@ -389,9 +397,21 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
     const bool has_selection = n > 0 && state.selected >= 0 && state.selected < n &&
                                !state.items[state.selected].is_header;
 
+    if (n > visible) {
+        const u32 s = builder.VertexCount();
+        const float bar_w = std::max(2.0f, std::round(em / 6.0f));
+        const float bar_x1 = panel_x1 - std::round(pad * 0.2f);
+        const float track = static_cast<float>(visible) * row_h;
+        const float thumb_h = std::max(row_h * 0.5f, track * static_cast<float>(visible) / n);
+        const float thumb_y =
+            rows_top + (track - thumb_h) * static_cast<float>(first) / (n - visible);
+        builder.AddRect(bar_x1 - bar_w, thumb_y, bar_x1, thumb_y + thumb_h);
+        emit(c_accent, s);
+    }
+
     if (has_selection) {
         const u32 s = builder.VertexCount();
-        const float top = rows_top + static_cast<float>(state.selected) * row_h;
+        const float top = rows_top + static_cast<float>(state.selected - first) * row_h;
         const float inset = std::round(row_h * 0.08f);
         builder.AddRect(panel_x0 + pad * 0.5f, top + inset, panel_x1 - pad * 0.5f,
                         top + row_h - inset);
@@ -407,7 +427,7 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
 
     const auto add_row = [&](int i) {
         const auto& item = state.items[i];
-        const float top = rows_top + static_cast<float>(i) * row_h;
+        const float top = rows_top + static_cast<float>(i - first) * row_h;
         const float ty = std::round(top + (row_h - line_h) / 2.0f);
         builder.AddText(panel_x0 + pad, ty, item.label, scale);
         if (!item.value.empty()) {
@@ -418,7 +438,7 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
 
     {
         const u32 s = builder.VertexCount();
-        for (int i = 0; i < n; ++i) {
+        for (int i = first; i < last; ++i) {
             if (i != state.selected && !state.items[i].is_header) {
                 add_row(i);
             }
@@ -428,12 +448,12 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
 
     {
         const u32 s = builder.VertexCount();
-        for (int i = 0; i < n; ++i) {
+        for (int i = first; i < last; ++i) {
             if (!state.items[i].is_header) {
                 continue;
             }
             add_row(i);
-            const float top = rows_top + static_cast<float>(i) * row_h;
+            const float top = rows_top + static_cast<float>(i - first) * row_h;
             const float rule_x0 = panel_x0 + pad +
                                   OverlayBuilder::Measure(state.items[i].label, scale) + em * 0.6f;
             const float rule_x1 = panel_x1 - pad;
@@ -457,6 +477,176 @@ static OverlayGeometry BuildQuickMenuOverlayForEye(const Layout::FramebufferLayo
             std::round(panel_x0 + (panel_w - OverlayBuilder::Measure(state.hint, scale)) / 2.0f);
         builder.AddText(fx, footer_y, state.hint, scale);
         emit(c_footer, s);
+    }
+
+    OverlayGeometry geometry;
+    geometry.vertices = std::move(verts);
+    geometry.batches = std::move(batches);
+    return geometry;
+}
+
+static OverlayGeometry BuildLayoutEditorOverlayForEye(const Layout::FramebufferLayout& layout,
+                                                      const OverlayEditorView& view) {
+    const OverlayCanvas canvas = MakeOverlayCanvas(layout, view.rotation);
+    const float w = canvas.width;
+    const float h = canvas.height;
+    if (w <= 0.0f || h <= 0.0f) {
+        return {};
+    }
+
+    std::vector<float> verts;
+    verts.reserve(4096);
+    OverlayBuilder builder{verts, canvas};
+    std::vector<OverlayBatch> batches;
+    const auto emit = [&](const std::array<float, 4>& color, u32 first) {
+        const u32 count = builder.VertexCount() - first;
+        if (count > 0) {
+            batches.push_back({color, first, count});
+        }
+    };
+
+    const float short_edge = canvas.ShortEdge();
+    const float em = std::max(14.0f, std::round(short_edge / 34.0f));
+    const float scale = em / OverlayFont::kBakePixelHeight;
+    const float line_h = OverlayFont::kLineHeight * scale;
+    const float thin = std::max(2.0f, std::round(short_edge / 240.0f));
+    const float handle = OverlayEditorHandleHalf * short_edge;
+
+    const auto frame = [&](float x0, float y0, float x1, float y1, float t) {
+        builder.AddRect(x0, y0, x1, y0 + t);
+        builder.AddRect(x0, y1 - t, x1, y1);
+        builder.AddRect(x0, y0 + t, x0 + t, y1 - t);
+        builder.AddRect(x1 - t, y0 + t, x1, y1 - t);
+    };
+
+    const OverlayEditorBox* selected = nullptr;
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorBox& box : view.boxes) {
+            if (box.selected) {
+                selected = &box;
+                builder.AddRect(box.x * w, box.y * h, (box.x + box.w) * w, (box.y + box.h) * h);
+            }
+        }
+        emit({1.0f, 1.0f, 1.0f, 0.10f}, s);
+    }
+    for (const bool top : {true, false}) {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorBox& box : view.boxes) {
+            if (box.top_screen != top) {
+                continue;
+            }
+            const float t = box.selected ? thin * 2.0f : thin;
+            frame(box.x * w, box.y * h, (box.x + box.w) * w, (box.y + box.h) * h, t);
+        }
+        emit(top ? std::array<float, 4>{0.35f, 0.85f, 1.0f, 0.95f}
+                 : std::array<float, 4>{1.0f, 0.65f, 0.25f, 0.95f},
+             s);
+    }
+
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorGuide& guide : view.guides) {
+            if (guide.vertical) {
+                builder.AddRect(guide.position * w - thin / 2.0f, 0.0f,
+                                guide.position * w + thin / 2.0f, h);
+            } else {
+                builder.AddRect(0.0f, guide.position * h - thin / 2.0f, w,
+                                guide.position * h + thin / 2.0f);
+            }
+        }
+        emit({1.0f, 0.25f, 0.85f, 0.9f}, s);
+    }
+
+    if (selected != nullptr) {
+        const float x0 = selected->x * w;
+        const float y0 = selected->y * h;
+        const float x1 = (selected->x + selected->w) * w;
+        const float y1 = (selected->y + selected->h) * h;
+        const std::array<float, 3> xs = {x0, (x0 + x1) / 2.0f, x1};
+        const std::array<float, 3> ys = {y0, (y0 + y1) / 2.0f, y1};
+        const auto handles = [&](float inset) {
+            for (int iy = 0; iy < 3; ++iy) {
+                for (int ix = 0; ix < 3; ++ix) {
+                    if (ix == 1 && iy == 1) {
+                        continue;
+                    }
+                    builder.AddRect(xs[ix] - handle + inset, ys[iy] - handle + inset,
+                                    xs[ix] + handle - inset, ys[iy] + handle - inset);
+                }
+            }
+        };
+        u32 s = builder.VertexCount();
+        handles(0.0f);
+        emit({0.0f, 0.0f, 0.0f, 0.85f}, s);
+        s = builder.VertexCount();
+        handles(thin);
+        emit({1.0f, 1.0f, 1.0f, 1.0f}, s);
+    }
+
+    const float pad = std::round(em * 0.45f);
+    const auto label_box = [&](float x, float y, const std::string& text) {
+        builder.AddRect(x, y, x + OverlayBuilder::Measure(text, scale) + 2.0f * pad,
+                        y + line_h + pad);
+    };
+    const auto label_text = [&](float x, float y, const std::string& text) {
+        builder.AddText(x + pad, y + pad * 0.5f, text, scale);
+    };
+
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorButton& button : view.buttons) {
+            if (!button.active) {
+                builder.AddRect(button.x * w, button.y * h, (button.x + button.w) * w,
+                                (button.y + button.h) * h);
+            }
+        }
+        emit({0.0f, 0.0f, 0.0f, 0.68f}, s);
+    }
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorButton& button : view.buttons) {
+            if (button.active) {
+                builder.AddRect(button.x * w, button.y * h, (button.x + button.w) * w,
+                                (button.y + button.h) * h);
+            }
+        }
+        emit({0.18f, 0.5f, 0.95f, 0.9f}, s);
+    }
+
+    const float readout_y = h - line_h - pad * 3.0f;
+    const float hint_y = readout_y - line_h - pad * 1.5f;
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorBox& box : view.boxes) {
+            label_box(box.x * w, box.y * h, box.label);
+        }
+        if (!view.readout.empty()) {
+            label_box(pad, readout_y, view.readout);
+        }
+        if (!view.hint.empty()) {
+            label_box(pad, hint_y, view.hint);
+        }
+        emit({0.0f, 0.0f, 0.0f, 0.68f}, s);
+    }
+    {
+        const u32 s = builder.VertexCount();
+        for (const OverlayEditorBox& box : view.boxes) {
+            label_text(box.x * w, box.y * h, box.label);
+        }
+        for (const OverlayEditorButton& button : view.buttons) {
+            const float tw = OverlayBuilder::Measure(button.label, scale);
+            builder.AddText(std::round((button.x + button.w / 2.0f) * w - tw / 2.0f),
+                            std::round((button.y + button.h / 2.0f) * h - line_h / 2.0f),
+                            button.label, scale);
+        }
+        if (!view.readout.empty()) {
+            label_text(pad, readout_y, view.readout);
+        }
+        if (!view.hint.empty()) {
+            label_text(pad, hint_y, view.hint);
+        }
+        emit({1.0f, 1.0f, 1.0f, 1.0f}, s);
     }
 
     OverlayGeometry geometry;
@@ -498,8 +688,9 @@ std::optional<EyeRegion> CardboardContentRegion(const Layout::FramebufferLayout&
 }
 
 template <typename Build>
-OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&& build) {
-    if (GetOverlayRotation() != 0) {
+OverlayGeometry BuildForBothEyes(const Layout::FramebufferLayout& layout, Build&& build,
+                                 u32 rotation = GetOverlayRotation()) {
+    if (rotation != 0) {
         return build(layout);
     }
 
@@ -583,9 +774,30 @@ OverlayGeometry BuildToastOverlay(const Layout::FramebufferLayout& layout, std::
 
 OverlayGeometry BuildQuickMenuOverlay(const Layout::FramebufferLayout& layout,
                                       const OverlayMenuState& state) {
-    return BuildForBothEyes(layout, [&state](const Layout::FramebufferLayout& eye) {
-        return BuildQuickMenuOverlayForEye(eye, state);
-    });
+    OverlayGeometry geometry = BuildForBothEyes(
+        layout,
+        [&state](const Layout::FramebufferLayout& eye) {
+            return BuildQuickMenuOverlayForEye(eye, state);
+        },
+        state.rotation_override >= 0 ? static_cast<u32>(state.rotation_override)
+                                     : GetOverlayRotation());
+    if (!state.editor.active) {
+        return geometry;
+    }
+
+    OverlayGeometry editor = BuildForBothEyes(
+        layout,
+        [&state](const Layout::FramebufferLayout& eye) {
+            return BuildLayoutEditorOverlayForEye(eye, state.editor);
+        },
+        state.editor.rotation);
+    const u32 base = static_cast<u32>(geometry.vertices.size() / OverlayFloatsPerVertex);
+    geometry.vertices.insert(geometry.vertices.end(), editor.vertices.begin(),
+                             editor.vertices.end());
+    for (const OverlayBatch& batch : editor.batches) {
+        geometry.batches.push_back({batch.color, batch.first + base, batch.count});
+    }
+    return geometry;
 }
 
 } // namespace VideoCore

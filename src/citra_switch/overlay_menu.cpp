@@ -17,6 +17,7 @@
 #include "citra_switch/camera/still_image_camera.h"
 #include "citra_switch/config.h"
 #include "citra_switch/horizon_sampler.h"
+#include "citra_switch/layout_editor.h"
 #include "citra_switch/menu_data.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/settings_menu.h"
@@ -653,6 +654,9 @@ const char* HintFor(Page page) {
 }
 
 void Repaint() {
+    if (IsLayoutEditorActive()) {
+        return;
+    }
     if (s_picker.open) {
         RepaintPicker();
         return;
@@ -737,7 +741,12 @@ void OpenQuickMenu() {
     Repaint();
 }
 
+void RepaintQuickMenu() {
+    Repaint();
+}
+
 void CloseQuickMenu() {
+    CloseLayoutEditor(true);
     const bool was_open = s_open.exchange(false, std::memory_order_relaxed);
     SetEmulationPaused(false);
     VideoCore::OverlayMenuState state;
