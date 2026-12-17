@@ -83,6 +83,9 @@ std::string s_dismissed_update_tag;
 std::string s_last_seen_version;
 bool s_whats_new_card = true;
 bool s_cover_downloads = true;
+bool s_animated_banners = true;
+bool s_banner_sound = true;
+bool s_library_banner_shown = true;
 SwitchFrontend::ClockProfile s_clock_profile = SwitchFrontend::ClockProfile::Unchanged;
 
 // Pushes the picked image onto the three camera slots the CAM service reads.
@@ -242,6 +245,7 @@ private:
             Common::StripSpaces(config->Get("Switch", "dismissed_update", ""));
         s_last_seen_version =
             Common::StripSpaces(config->Get("Switch", "last_seen_version", ""));
+        s_library_banner_shown = config->GetBoolean("Switch", "library_banner_shown", true);
 
         // Each control stores the index of the physical Switch button it drives.
         for (int i = 0; i < SwitchFrontend::NumMappableControls; ++i) {
@@ -303,6 +307,9 @@ private:
             out += "dismissed_update = " + s_dismissed_update_tag + '\n';
             out += "# Build that last reached the launcher.\n";
             out += "last_seen_version = " + s_last_seen_version + '\n';
+            out += "# Show the 3D banner in the library's side panel instead of title details.\n";
+            out += std::string{"library_banner_shown = "} +
+                   (s_library_banner_shown ? "true" : "false") + '\n';
             out += "launch_count = " + std::to_string(launch_count) + '\n';
         }
         {
@@ -617,6 +624,30 @@ bool AreCoverDownloadsEnabled() {
 
 void SetCoverDownloadsEnabled(bool enabled) {
     s_cover_downloads = enabled;
+}
+
+bool AreAnimatedBannersEnabled() {
+    return s_animated_banners;
+}
+
+void SetAnimatedBannersEnabled(bool enabled) {
+    s_animated_banners = enabled;
+}
+
+bool IsBannerSoundEnabled() {
+    return s_banner_sound;
+}
+
+void SetBannerSoundEnabled(bool enabled) {
+    s_banner_sound = enabled;
+}
+
+bool IsLibraryBannerShown() {
+    return s_library_banner_shown;
+}
+
+void SetLibraryBannerShown(bool shown) {
+    s_library_banner_shown = shown;
 }
 
 MenuDirections RotateMenuDirections(MenuDirections pressed) {

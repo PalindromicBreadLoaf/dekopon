@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <mutex>
@@ -17,15 +18,18 @@
 #include <curl/curl.h>
 #include <nanovg.h>
 
+#include "citra_switch/banner/banner_view.h"
 #include "citra_switch/config.h"
 #include "citra_switch/covers.h"
 #include "citra_switch/menu_data.h"
 #include "citra_switch/save_manager.h"
+#include "citra_switch/settings_menu.h"
 #include "citra_switch/shell/shell.h"
 #include "citra_switch/shell/shell_common.h"
 #include "citra_switch/shell/shell_library.h"
 #include "citra_switch/shell/shell_settings.h"
 #include "citra_switch/usb_storage.h"
+#include "common/settings.h"
 
 namespace SwitchFrontend::Shell {
 
@@ -36,6 +40,9 @@ constexpr float kDetailsPadding = 30;
 constexpr float kCoverWidth = kDetailsWidth - 2 * kDetailsPadding;
 constexpr float kCoverHeight = kCoverWidth * 352.0f / 400.0f;
 constexpr float kIconSize = 144;
+constexpr float kBannerCoverHeight = 180;
+constexpr float kBannerHeight = 176;
+constexpr std::chrono::milliseconds kCoverDelay{120};
 
 std::vector<GameEntry> s_games;
 std::uint64_t s_generation = 0;
@@ -468,11 +475,18 @@ public:
 
         subscription =
             brls::Application::getRunLoopEvent()->subscribe([this] { OnRunLoop(); });
+        ApplyBannerAction();
         Rebuild();
     }
 
     ~LibraryView() override {
         brls::Application::getRunLoopEvent()->unsubscribe(subscription);
+    }
+
+    void draw(NVGcontext* vg, float x, float y, float width, float height, brls::Style style,
+              brls::FrameContext* ctx) override {
+        on_screen = true;
+        brls::Box::draw(vg, x, y, width, height, style, ctx);
     }
 
     brls::View* getDefaultFocus() override {
@@ -494,7 +508,7 @@ private:
         details->setLineColor(ThemeColour("brls/applet_frame/separator"));
         addView(details);
 
-        auto* cover_box = new brls::Box(brls::Axis::COLUMN);
+        cover_box = new brls::Box(brls::Axis::COLUMN);
         cover_box->setDimensions(kCoverWidth, kCoverHeight);
         cover_box->setJustifyContent(brls::JustifyContent::CENTER);
         cover_box->setAlignItems(brls::AlignItems::CENTER);
@@ -504,6 +518,7 @@ private:
         cover = new brls::Image();
         cover->setDimensions(kCoverWidth, kCoverHeight);
         cover->setScalingType(brls::ImageScalingType::FIT);
+        cover->setClipsToBounds(false);
         cover_box->addView(cover);
 
         icon = new brls::Image();
@@ -516,13 +531,23 @@ private:
         name->setWidth(kCoverWidth);
         name->setVerticalAlign(brls::VerticalAlign::TOP);
         name->setMarginBottom(8);
+        name->setShrink(0);
         details->addView(name);
 
         publisher = new brls::Label();
         publisher->setFontSize(16);
         publisher->setTextColor(ThemeColour("brls/text_disabled"));
         publisher->setMarginBottom(16);
+        publisher->setShrink(0);
         details->addView(publisher);
+
+        banner = new Banner::BannerView();
+        banner->setDimensions(kCoverWidth, kBannerHeight);
+        banner->setVisibility(brls::Visibility::GONE);
+        details->addView(banner);
+
+        stats = new brls::Box(brls::Axis::COLUMN);
+        details->addView(stats);
 
         AddDetailRow("Title ID", &title_id);
         AddDetailRow("Format", &format);
@@ -548,7 +573,39 @@ private:
         (*value)->setShrink(1);
         row->addView(*value);
 
-        details->addView(row);
+        stats->addView(row);
+    }
+
+    void ApplyBannerAction() {
+        const bool enabled = AreAnimatedBannersEnabled();
+        if (enabled == (banner_action != ACTION_NONE)) {
+            return;
+        }
+        if (enabled) {
+            banner_action = registerAction("Banner / Info", brls::BUTTON_RSB, [this](brls::View*) {
+                SetLibraryBannerShown(!IsLibraryBannerShown());
+                SaveConfig();
+                return true;
+            });
+        } else {
+            unregisterAction(banner_action);
+            banner_action = ACTION_NONE;
+        }
+        brls::Application::getGlobalHintsUpdateEvent()->fire();
+    }
+
+    void ApplyDetailsLayout() {
+        const bool show = banner_action != ACTION_NONE && IsLibraryBannerShown() &&
+                          banner->GetStatus() != Banner::BannerView::Status::Unavailable;
+        if (show == banner_shown) {
+            return;
+        }
+        banner_shown = show;
+        const float height = show ? kBannerCoverHeight : kCoverHeight;
+        cover_box->setDimensions(kCoverWidth, height);
+        cover->setDimensions(kCoverWidth, height);
+        banner->setVisibility(show ? brls::Visibility::VISIBLE : brls::Visibility::GONE);
+        stats->setVisibility(show ? brls::Visibility::GONE : brls::Visibility::VISIBLE);
     }
 
     const GameEntry* Focused() const {
@@ -559,6 +616,19 @@ private:
     }
 
     void OnRunLoop() {
+        const bool visible = std::exchange(on_screen, false);
+        ApplyBannerAction();
+        const GameEntry* focused = cells.empty() ? nullptr : Focused();
+        const char product_region =
+            focused && !focused->product_code.empty() ? focused->product_code.back() : '\0';
+        banner->Select(focused ? focused->path : std::string{},
+                       Banner::ChooseLanguage(Settings::values.region_value.GetValue(),
+                                              GetProfileValue(ProfileValue::Language),
+                                              product_region));
+        banner->Tick(visible, banner_shown, IsBannerSoundEnabled());
+        ApplyDetailsLayout();
+        LoadPendingCover();
+
         if (s_scanning != shown_scanning) {
             shown_scanning = s_scanning;
             UpdateStatus();
@@ -570,6 +640,7 @@ private:
             shown_cover_generation = s_cover_generation;
             if (const GameEntry* entry = Focused()) {
                 shown_art.clear();
+                pending_cover.clear();
                 ShowArt(*entry);
             }
         }
@@ -687,16 +758,9 @@ private:
         cover->clear();
         icon->clear();
 
+        pending_cover = cover_path;
+        art_selected_at = std::chrono::steady_clock::now();
         NVGcontext* vg = brls::Application::getNVGContext();
-        if (!cover_path.empty()) {
-            const int texture = nvgCreateImage(vg, cover_path.c_str(), 0);
-            if (texture != 0) {
-                cover->innerSetImage(texture);
-                cover->setVisibility(brls::Visibility::VISIBLE);
-                icon->setVisibility(brls::Visibility::GONE);
-                return;
-            }
-        }
         cover->setVisibility(brls::Visibility::GONE);
         if (game.icon.empty() || game.icon_size <= 0) {
             icon->setVisibility(brls::Visibility::INVISIBLE);
@@ -709,6 +773,21 @@ private:
             icon->innerSetImage(texture);
         }
         icon->setVisibility(brls::Visibility::VISIBLE);
+    }
+
+    void LoadPendingCover() {
+        if (pending_cover.empty() ||
+            std::chrono::steady_clock::now() - art_selected_at < kCoverDelay) {
+            return;
+        }
+        const int texture =
+            nvgCreateImage(brls::Application::getNVGContext(), pending_cover.c_str(), 0);
+        pending_cover.clear();
+        if (texture != 0) {
+            cover->innerSetImage(texture);
+            cover->setVisibility(brls::Visibility::VISIBLE);
+            icon->setVisibility(brls::Visibility::GONE);
+        }
     }
 
     void Search() {
@@ -739,9 +818,17 @@ private:
     brls::Box* list{};
 
     brls::Box* details{};
+    brls::Box* cover_box{};
+    brls::Box* stats{};
+    Banner::BannerView* banner{};
+    brls::ActionIdentifier banner_action{ACTION_NONE};
+    bool banner_shown{};
+    bool on_screen{};
     brls::Image* cover{};
     brls::Image* icon{};
     std::string shown_art;
+    std::string pending_cover;
+    std::chrono::steady_clock::time_point art_selected_at{};
     brls::Label* name{};
     brls::Label* publisher{};
     brls::Label* title_id{};

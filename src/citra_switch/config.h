@@ -129,6 +129,16 @@ void SetWhatsNewCardEnabled(bool enabled);
 bool AreCoverDownloadsEnabled();
 void SetCoverDownloadsEnabled(bool enabled);
 
+// Whether the library should show 3D banners and play their jingles.
+bool AreAnimatedBannersEnabled();
+void SetAnimatedBannersEnabled(bool enabled);
+bool IsBannerSoundEnabled();
+void SetBannerSoundEnabled(bool enabled);
+
+// Whether the banner is showing in place of the title's details.
+bool IsLibraryBannerShown();
+void SetLibraryBannerShown(bool shown);
+
 // How many times Dekopon has been started.
 int GetLaunchCount();
 

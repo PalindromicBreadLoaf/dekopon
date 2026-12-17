@@ -948,6 +948,14 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                    {"Download Covers",
                     "Fetches box art from GameTDB."},
                    AreCoverDownloadsEnabled, SetCoverDownloadsEnabled, true);
+    t << LocalBool("animated_banners",
+                   {"Animated Banners",
+                    "Shows the title's banner in the library."},
+                   AreAnimatedBannersEnabled, SetAnimatedBannersEnabled, true);
+    t << LocalBool("banner_sound",
+                   {"Banner Sound",
+                    "Plays the banner's jingle when a title is highlighted."},
+                   IsBannerSoundEnabled, SetBannerSoundEnabled, true);
 
     t.Group("Updates");
     if constexpr (kSelfUpdateSupported) {

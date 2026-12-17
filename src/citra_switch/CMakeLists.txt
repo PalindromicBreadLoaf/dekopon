@@ -14,6 +14,21 @@ add_executable(citra_switch
     applets/swkbd.h
     applets/swkbd_horizon.cpp
     applets/swkbd_horizon.h
+    banner/banner_audio.cpp
+    banner/banner_audio.h
+    banner/banner_cgfx.cpp
+    banner/banner_draw.cpp
+    banner/banner_draw.h
+    banner/banner_file.cpp
+    banner/banner_file.h
+    banner/banner_loader.cpp
+    banner/banner_loader.h
+    banner/banner_renderer.cpp
+    banner/banner_renderer.h
+    banner/banner_scene.cpp
+    banner/banner_scene.h
+    banner/banner_view.cpp
+    banner/banner_view.h
     battery_state.cpp
     camera/image_decode.cpp
     camera/image_decode.h
@@ -162,7 +177,11 @@ if (ENABLE_DEKO3D)
     set(DK_DKSH_FILES "")
     # Compile one glsl shader to dksh.
     function(dk_add_shader NAME STAGE)
-        set(_source "${DK_SHADER_SRC_DIR}/${NAME}.glsl")
+        set(_source_dir "${DK_SHADER_SRC_DIR}")
+        if (ARGC GREATER 2)
+            set(_source_dir "${ARGV2}")
+        endif()
+        set(_source "${_source_dir}/${NAME}.glsl")
         set(_dksh "${DK_ROMFS_SHADER_DIR}/${NAME}.dksh")
         if (OUNCE)
             add_custom_command(
@@ -196,6 +215,10 @@ if (ENABLE_DEKO3D)
     dk_add_shader(overlay_fsh frag)
     dk_add_shader(ubershader_vsh vert)
     dk_add_shader(ubershader_fsh frag)
+    dk_add_shader(banner_vsh vert "${CMAKE_CURRENT_SOURCE_DIR}/banner/shaders")
+    dk_add_shader(banner_fsh frag "${CMAKE_CURRENT_SOURCE_DIR}/banner/shaders")
+    dk_add_shader(banner_blit_vsh vert "${CMAKE_CURRENT_SOURCE_DIR}/banner/shaders")
+    dk_add_shader(banner_blit_fsh frag "${CMAKE_CURRENT_SOURCE_DIR}/banner/shaders")
 
     list(APPEND DK_ROMFS_FILES ${DK_DKSH_FILES})
 endif()
