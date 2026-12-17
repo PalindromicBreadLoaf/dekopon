@@ -154,7 +154,7 @@ void ResetInputBlocks() {
 
 brls::View* CreateRoot() {
     auto* frame = new brls::AppletFrame(Shell::CreateLibraryView(OpenMenu));
-    frame->setTitle("Dekopon");
+    frame->setTitle("デコポン");
     frame->registerAction(
         "", brls::BUTTON_B, [](brls::View*) { return true; }, true);
     return frame;
