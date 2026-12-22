@@ -50,13 +50,12 @@ private:
 
         brls::View* focus = nullptr;
         if (pick_folder && !devices) {
-            focus = AddCell(list, "Use this folder", directory,
-                            [this, directory] { Choose(directory); });
+            focus = AddCell(list, "Use this folder", {}, [this, directory] { Choose(directory); });
         }
         if (!devices) {
             const std::string parent = ParentDirectory(directory);
-            brls::View* up = AddCell(list, "..", parent.empty() ? "Devices" : "Parent folder",
-                                     [this, parent, directory] { Populate(parent, directory); });
+            brls::View* up =
+                AddCell(list, "..", {}, [this, parent, directory] { Populate(parent, directory); });
             if (!focus) {
                 focus = up;
             }
@@ -65,11 +64,8 @@ private:
         const std::vector<DirEntry> folders =
             devices ? ListDevices() : ListSubdirectories(directory);
         for (const DirEntry& folder : folders) {
-            brls::View* cell =
-                AddCell(list, devices ? folder.path : folder.name + "/",
-                        devices ? "Device" : "Folder", [this, next = folder.path] {
-                            Populate(next, {});
-                        });
+            brls::View* cell = AddCell(list, devices ? folder.path : folder.name + "/", {},
+                                       [this, next = folder.path] { Populate(next, {}); });
             if (!focus || folder.path == highlight) {
                 focus = cell;
             }

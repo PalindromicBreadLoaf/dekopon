@@ -81,7 +81,7 @@ std::string FormatTitleId(std::uint64_t program_id) {
 }
 
 std::string GameBadges(const GameEntry& game) {
-    std::string out = game.file_type;
+    std::string out;
     const auto add = [&out](const char* badge) {
         out += out.empty() ? badge : std::string{" · "} + badge;
     };
@@ -90,9 +90,6 @@ std::string GameBadges(const GameEntry& game) {
     }
     if (game.insertable && GetInsertedCartridge() == game.path) {
         add("Cart");
-    }
-    if (game.installed) {
-        add("SD");
     }
     return out;
 }
@@ -550,9 +547,10 @@ private:
         details->addView(stats);
 
         AddDetailRow("Title ID", &title_id);
-        AddDetailRow("Format", &format);
         AddDetailRow("Source", &source);
         AddDetailRow("Path", &path);
+        path->setAutoAnimate(false);
+        path->setAnimated(true);
     }
 
     void AddDetailRow(const std::string& key, brls::Label** value) {
@@ -562,7 +560,7 @@ private:
         auto* key_label = new brls::Label();
         key_label->setText(key);
         key_label->setFontSize(16);
-        key_label->setWidth(90);
+        key_label->setWidth(72);
         key_label->setTextColor(ThemeColour("brls/text_disabled"));
         row->addView(key_label);
 
@@ -631,7 +629,9 @@ private:
 
         if (s_scanning != shown_scanning) {
             shown_scanning = s_scanning;
-            UpdateStatus();
+            if (cells.empty()) {
+                Rebuild();
+            }
         }
         if (s_generation != shown_generation) {
             Rebuild();
@@ -729,9 +729,6 @@ private:
         if (!s_search.empty()) {
             text += " matching \"" + s_search + "\"";
         }
-        if (s_scanning) {
-            text += " · Scanning...";
-        }
         status->setText(text);
     }
 
@@ -740,8 +737,8 @@ private:
         publisher->setText(game.publisher);
         title_id->setText(game.program_id == 0 ? std::string{"Unknown"}
                                                : FormatTitleId(game.program_id));
-        format->setText(GameBadges(game));
-        source->setText(game.installed ? "Installed on SD" : "ROM file");
+        source->setText((game.installed ? "Installed on SD (" : "ROM file (") + game.file_type +
+                        ")");
         path->setText(game.path);
         ShowArt(game);
     }
@@ -832,7 +829,6 @@ private:
     brls::Label* name{};
     brls::Label* publisher{};
     brls::Label* title_id{};
-    brls::Label* format{};
     brls::Label* source{};
     brls::Label* path{};
 };
@@ -851,11 +847,11 @@ public:
 private:
     void Rebuild(bool give_focus = false) {
         box->clearViews();
-        brls::View* rescan = AddCell(box, "Rescan Library", "Looks for new and removed titles", [] {
+        brls::View* rescan = AddCell(box, "Rescan Library", {}, [] {
             Library::Rescan();
             brls::Application::notify("Rescanning the library");
         });
-        AddCell(box, "Clear Cover Cache", "Downloads the box art again", [] {
+        AddCell(box, "Clear Cover Cache", {}, [] {
             Confirm("Delete every downloaded cover?\n\nThey are fetched again the next time the "
                     "library opens if Download Covers is on.",
                     "Delete", [] {
@@ -868,8 +864,6 @@ private:
                                                   " freed");
                     });
         });
-        AddNote(box, "Covers come from GameTDB and are kept in " + GetActiveUserDir() +
-                         "cache/covers/.");
 
         AddHeader(box, "Hidden Titles");
         bool any_hidden = false;

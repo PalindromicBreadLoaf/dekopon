@@ -23,7 +23,6 @@ struct SettingsRow {
     std::function<void(int)> choose_option;
     std::string description;
     bool is_header{};
-    bool needs_restart{};
     // Bound only in the per-game editor, for rows the core can hold an override for.
     std::function<bool()> using_global;
     std::function<void(bool)> set_global;

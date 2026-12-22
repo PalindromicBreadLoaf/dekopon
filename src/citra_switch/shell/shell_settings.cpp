@@ -104,8 +104,7 @@ void OpenLayoutCycle() {
 void OpenCustomLayouts() {
     auto* box = CreatePageBox();
     AddNote(box,
-            "Draw a layout while playing a game from Quick Menu > Display > Layout Editor. "
-            "Saved layouts join the standard rotation list once you create them.");
+            "Draw a layout while playing a game from Quick Menu > Display > Layout Editor.");
     for (int slot = 0; slot < kNumCustomLayouts; ++slot) {
         const auto describe = [slot] {
             return std::string{LayoutOrientationName(GetCustomLayout(slot).orientation)};
@@ -424,9 +423,6 @@ private:
 
     void UpdateFooter() {
         std::string text = row.description;
-        if (row.needs_restart) {
-            text += (text.empty() ? "" : "\n") + std::string{"Takes effect the next time a game starts."};
-        }
         if (s_per_game && row.using_global) {
             text += (text.empty() ? "" : "\n") +
                     std::string{Overridden() ? "Overridden for this game."
@@ -520,9 +516,12 @@ brls::View* CreateRowsPage(std::vector<SettingsRow> rows) {
     footer->setFontSize(16);
     footer->setTextColor(ThemeColour("brls/header/subtitle"));
     footer->setVerticalAlign(brls::VerticalAlign::TOP);
-    footer->setMargins(8, 60, 16, 60);
-    footer->setHeight(64);
-    page->addView(footer);
+
+    auto* footer_box = new brls::Box(brls::Axis::COLUMN);
+    footer_box->setMargins(8, 60, 16, 60);
+    footer_box->setHeight(64);
+    footer_box->addView(footer);
+    page->addView(footer_box);
 
     if (rows.empty()) {
         AddNote(box, "Nothing here can be set per game.");

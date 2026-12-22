@@ -71,17 +71,15 @@ enum class SettingsModal {
 
 namespace EntryFlag {
 inline constexpr std::uint32_t None = 0;
-// Only takes effect the next time a game is launched.
-inline constexpr std::uint32_t Restart = 1u << 0;
 // Steps are followed by a framebuffer layout refresh.
-inline constexpr std::uint32_t Relayout = 1u << 1;
+inline constexpr std::uint32_t Relayout = 1u << 0;
 // Only meaningful while a game is running.
-inline constexpr std::uint32_t QuickOnly = 1u << 2;
+inline constexpr std::uint32_t QuickOnly = 1u << 1;
 } // namespace EntryFlag
 
 struct Meta {
     const char* label;
-    const char* description;
+    const char* description = "";
     std::uint32_t flags = EntryFlag::None;
     QuickSection quick = QuickSection::None;
 };

@@ -138,13 +138,11 @@ private:
         }
         for (const CiaEntry& cia : cias) {
             const std::string detail =
-                cia.readable ? FormatSize(cia.size) + " · " + FormatTitleVersion(cia.version) +
-                                   " · " + TitleKindName(cia.kind)
-                             : std::string{"not a valid CIA"};
+                cia.readable ? std::string{} : std::string{"not a valid CIA"};
             keep(AddCell(box, cia.name, detail, [this, cia] { TryInstall(cia); }));
         }
         if (!s_install_dir.empty() && cias.empty()) {
-            AddNote(box, "No CIA files in this folder.");
+            AddNote(box, "No CIA files found.");
         }
         if (give_focus && first) {
             brls::Application::giveFocus(first);
@@ -158,10 +156,10 @@ private:
         }
         std::uint16_t installed_version = 0;
         const bool replacing = GetInstalledVersion(cia.program_id, installed_version);
-        std::string text = "Install this title?\n\n" + cia.name + "\n\nType: " +
-                           TitleKindName(cia.kind) + "\nTitle ID: " +
-                           FormatTitleId(cia.program_id) +
-                           "\nVersion: " + FormatTitleVersion(cia.version);
+        std::string text =
+            "Install this title?\n\n" + cia.name + "\n\nType: " + TitleKindName(cia.kind) +
+            "\nTitle ID: " + FormatTitleId(cia.program_id) +
+            "\nVersion: " + FormatTitleVersion(cia.version) + "\nSize: " + FormatSize(cia.size);
         if (replacing) {
             text += "\nReplaces: " + FormatTitleVersion(installed_version);
         }
@@ -233,7 +231,7 @@ private:
                 EditAddress();
                 Refresh();
             });
-        AddCell(box, "Connect to Artic Base", "Play a game off a real 3DS", [this] {
+        AddCell(box, "Connect to Artic Base", {}, [this] {
             if (EnsureAddress()) {
                 RequestLaunch("articbase://" + GetArticBaseAddress());
             }

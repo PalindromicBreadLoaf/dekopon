@@ -491,9 +491,7 @@ SettingEntry LocalEnum(const char* id, const Meta& meta, std::function<int()> ge
 
 SettingEntry GraphicsApiEntry() {
     auto& setting = Settings::values.graphics_api;
-    SettingEntry entry = Base({"Graphics API",
-                               "Renderer the next launch uses.",
-                               EntryFlag::Restart});
+    SettingEntry entry = Base({"Graphics API"});
     entry.value = [&setting] { return std::string{GraphicsApiName(setting.GetValue())}; };
     entry.step = [&setting](int dir) {
         std::vector<Settings::GraphicsAPI> apis;
@@ -512,9 +510,7 @@ SettingEntry GraphicsApiEntry() {
 
 SettingEntry FrameLimitEntry() {
     auto& setting = Settings::values.frame_limit;
-    SettingEntry entry =
-        Base({"Frame Limit", "Speed cap as a percentage of full speed. Off removes any cap.",
-              EntryFlag::None, QuickSection::System});
+    SettingEntry entry = Base({"Frame Limit", "", EntryFlag::None, QuickSection::System});
     entry.value = [&setting] {
         const int limit = static_cast<int>(setting.GetValue());
         return limit == 0 ? std::string{"Off"} : std::to_string(limit) + "%";
@@ -535,9 +531,7 @@ constexpr int MaxResolutionFactor = 4;
 
 SettingEntry ResolutionEntry() {
     auto& setting = Settings::values.resolution_factor;
-    SettingEntry entry = Base({"Internal Resolution",
-                               "Render scale. Above native costs GPU time but sharpens 3D.",
-                               EntryFlag::None, QuickSection::Graphics});
+    SettingEntry entry = Base({"Internal Resolution", "", EntryFlag::None, QuickSection::Graphics});
     entry.value = [&setting] {
         switch (setting.GetValue()) {
         case 0:
@@ -557,8 +551,7 @@ SettingEntry ResolutionEntry() {
 
 SettingEntry RegionEntry() {
     auto& setting = Settings::values.region_value;
-    SettingEntry entry = Base({"Console Region",
-                               "Region the emulated console reports. Auto follows the game."});
+    SettingEntry entry = Base({"Console Region"});
     entry.value = [&setting] {
         const auto index = static_cast<std::size_t>(setting.GetValue() + 1);
         return std::string{index < kRegionNames.size() ? kRegionNames[index] : "Auto"};
@@ -571,8 +564,7 @@ SettingEntry RegionEntry() {
 }
 
 SettingEntry StereoModeEntry() {
-    SettingEntry entry = Choice({"Stereoscopic 3D", "How the two eyes are presented.",
-                                 EntryFlag::None, QuickSection::Stereo},
+    SettingEntry entry = Choice({"Stereoscopic 3D", "", EntryFlag::None, QuickSection::Stereo},
                                 Settings::values.render_3d, kStereoNames);
     entry.step = [step = std::move(entry.step)](int dir) {
         step(dir);
@@ -587,10 +579,8 @@ SettingEntry StereoModeEntry() {
 }
 
 SettingEntry StereoDepthEntry() {
-    SettingEntry entry =
-        Number({"Stereoscopic Depth", "How far apart the two eyes are drawn.", EntryFlag::None,
-                QuickSection::Stereo},
-               Settings::values.factor_3d, 0, 100, 5, "%");
+    SettingEntry entry = Number({"Stereoscopic Depth", "", EntryFlag::None, QuickSection::Stereo},
+                                Settings::values.factor_3d, 0, 100, 5, "%");
     entry.value = [value = std::move(entry.value)] {
         return StereoIsOff() ? std::string{"Needs 3D"} : value();
     };
@@ -625,8 +615,7 @@ SettingEntry DisableRightEyeEntry() {
 SettingEntry LargeScreenProportionEntry() {
     auto& setting = Settings::values.large_screen_proportion;
     SettingEntry entry =
-        Base({"Large Screen Proportion", "How much bigger the large screen is than the small one.",
-              EntryFlag::None, QuickSection::Display});
+        Base({"Large Screen Proportion", "", EntryFlag::None, QuickSection::Display});
     entry.value = [&setting] {
         char buffer[16];
         std::snprintf(buffer, sizeof(buffer), "%.2fx", setting.GetValue());
@@ -641,10 +630,8 @@ SettingEntry LargeScreenProportionEntry() {
 
 SettingEntry CpuClockEntry() {
     auto& setting = Settings::values.cpu_clock_percentage;
-    SettingEntry entry = Base({"CPU Clock",
-                               "Emulated ARM11 speed. Under 100% can help slow games, over it "
-                               "breaks timing-sensitive ones.",
-                               EntryFlag::None, QuickSection::System});
+    SettingEntry entry = Base({"CPU Clock", "Speed the emulated 3DS CPU is ran at", EntryFlag::None,
+                               QuickSection::System});
     entry.value = [&setting] { return std::to_string(setting.GetValue()) + "%"; };
     entry.step = [&setting](int dir) {
         setting = std::clamp(setting.GetValue() + dir * 5, 25, 400);
@@ -705,8 +692,7 @@ SettingEntry MicrophoneEntry() {
 
 SettingEntry ClockOffsetEntry() {
     auto& setting = Settings::values.init_time_offset;
-    SettingEntry entry =
-        Base({"Clock Offset", "Days added to the emulated clock, for games gated on the date."});
+    SettingEntry entry = Base({"Clock Offset"});
     entry.value = [&setting] {
         const long long days = setting.GetValue() / 86400;
         return std::to_string(days) + (days == 1 || days == -1 ? " day" : " days");
@@ -721,7 +707,7 @@ SettingEntry ClockOffsetEntry() {
 }
 
 SettingEntry PlayCoinsEntry() {
-    SettingEntry entry = Base({"Play Coins", "Coins the emulated console holds, max 300."});
+    SettingEntry entry = Base({"Play Coins"});
     entry.id = "Play Coins";
     entry.value = [] { return std::to_string(GetPlayCoins()); };
     entry.step = [](int dir) { SetPlayCoins(std::clamp(GetPlayCoins() + dir, 0, 300)); };
@@ -729,8 +715,8 @@ SettingEntry PlayCoinsEntry() {
 }
 
 SettingEntry BirthMonthEntry() {
-    SettingEntry entry = ProfileChoice({"Birthday Month", "Month the console profile was born in."},
-                                       ProfileValue::BirthMonth, kMonthNames, 1);
+    SettingEntry entry =
+        ProfileChoice({"Birthday Month"}, ProfileValue::BirthMonth, kMonthNames, 1);
     entry.step = [step = std::move(entry.step)](int dir) {
         step(dir);
         SetProfileValue(ProfileValue::BirthDay,
@@ -741,7 +727,7 @@ SettingEntry BirthMonthEntry() {
 }
 
 SettingEntry BirthDayEntry() {
-    SettingEntry entry = Base({"Birthday Day", "Day of the month the console profile was born on."});
+    SettingEntry entry = Base({"Birthday Day"});
     entry.id = "Birthday Day";
     entry.value = [] { return std::to_string(GetProfileValue(ProfileValue::BirthDay)); };
     entry.step = [](int dir) {
@@ -762,12 +748,11 @@ SettingEntry SystemSetupEntry() {
     return entry;
 }
 
-SettingEntry UniqueDataEntry(UniqueDataFile file, const char* description) {
+SettingEntry UniqueDataEntry(UniqueDataFile file) {
     const auto modal = static_cast<SettingsModal>(static_cast<int>(SettingsModal::InstallSecureInfo) +
                                                   static_cast<int>(file));
     const auto slot = static_cast<std::size_t>(file);
-    return Modal({UniqueDataFileName(file), description}, modal,
-                 [slot] { return s_unique_data_status[slot]; });
+    return Modal({UniqueDataFileName(file)}, modal, [slot] { return s_unique_data_status[slot]; });
 }
 
 SettingEntry LayoutCycleEntry() {
@@ -790,17 +775,12 @@ SettingEntry LayoutCycleEntry() {
 }
 
 SettingEntry CustomLayoutsEntry() {
-    return Modal({"Custom Layouts",
-                  "Rename or reset the four custom layouts. Draw them while running game. "
-                  "Quick Menu > Display > Layout Editor."},
-                 SettingsModal::CustomLayouts, [] { return std::string{}; });
+    return Modal({"Custom Layouts"}, SettingsModal::CustomLayouts, [] { return std::string{}; });
 }
 
 SettingEntry ClearShaderCacheEntry() {
-    return Modal({"Clear Shader Cache",
-                  "Deletes every game's compiled shaders. Expect stutters on the next run."},
-                 SettingsModal::ClearShaderCache,
-                 [] { return FormatSize(s_shader_cache_size); });
+    return Modal({"Clear Shader Cache", "Deletes all cached shaders."},
+                 SettingsModal::ClearShaderCache, [] { return FormatSize(s_shader_cache_size); });
 }
 
 #ifdef ENABLE_LSFG
@@ -830,7 +810,7 @@ SettingEntry FrameGenerationEntry() {
 SettingEntry LosslessDllEntry() {
     const bool present = VideoCore::IsLsfgShaderDllPresent();
     SettingEntry entry =
-        Base({"Lossless.dll", "Frame generation needs this file under lsfg/ to run."});
+        Base({"Lossless.dll", "Place Lossless.dll under sdmc:/switch/dekopon/lsfg"});
     entry.id = "Lossless.dll";
     entry.value = [present] { return std::string{present ? "Found" : "Missing"}; };
     entry.step = [](int) {};
@@ -839,8 +819,7 @@ SettingEntry LosslessDllEntry() {
 #endif
 
 SettingEntry ScreenLayoutEntry() {
-    SettingEntry entry = Base({"Screen Layout", "How the two 3DS screens are arranged.",
-                               EntryFlag::QuickOnly, QuickSection::Display});
+    SettingEntry entry = Base({"Screen Layout", "", EntryFlag::QuickOnly, QuickSection::Display});
     entry.id = "Screen Layout";
     entry.value = [] { return std::string{CurrentScreenLayoutName()}; };
     entry.step = [](int dir) { StepScreenLayout(dir); };
@@ -863,8 +842,7 @@ SettingEntry LayoutEditorEntry() {
 }
 
 SettingEntry SwapScreensEntry() {
-    SettingEntry entry = Base({"Swap Screens", "Puts the bottom screen where the top one was.",
-                               EntryFlag::QuickOnly, QuickSection::Display});
+    SettingEntry entry = Base({"Swap Screens", "", EntryFlag::QuickOnly, QuickSection::Display});
     entry.id = "Swap Screens";
     entry.value = [] { return std::string{}; };
     entry.step = [](int) { ToggleSwapScreens(); };
@@ -884,10 +862,8 @@ SettingEntry PointerModeEntry() {
 SettingEntry GyroSensitivityEntry(bool horizontal) {
     const char* label = horizontal ? "Gyro Sensitivity X" : "Gyro Sensitivity Y";
     const char* id = horizontal ? "gyro_sensitivity_x" : "gyro_sensitivity_y";
-    const char* description = horizontal ? "How fast the gyro pointer moves left and right."
-                                         : "How fast the gyro pointer moves up and down.";
     return LocalNumber(
-        id, {label, description, EntryFlag::None, QuickSection::Input},
+        id, {label, "", EntryFlag::None, QuickSection::Input},
         [horizontal] { return horizontal ? GetGyroSensitivityX() : GetGyroSensitivityY(); },
         [horizontal](int value) {
             SetGyroSensitivity(horizontal ? value : GetGyroSensitivityX(),
@@ -908,19 +884,17 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
 #ifdef __SWITCH2__
     namespace Clocks = Common::Horizon::Clocks;
     t << ClockEntry("cpu_clock_override",
-                    {"CPU Clock", "Overrides the CPU clock.", EntryFlag::None, QuickSection::System},
+                    {"CPU Clock", "Speed the Switch 2's own CPU is ran at", EntryFlag::None,
+                     QuickSection::System},
                     Clocks::Domain::Cpu);
-    t << ClockEntry("gpu_clock_override",
-                    {"GPU Clock", "Overrides the GPU clock.", EntryFlag::None, QuickSection::System},
+    t << ClockEntry("gpu_clock_override", {"GPU Clock", "", EntryFlag::None, QuickSection::System},
                     Clocks::Domain::Gpu);
     t << ClockEntry("memory_clock_override",
-                    {"Memory Clock", "Overrides the memory clock.", EntryFlag::None, QuickSection::System},
+                    {"Memory Clock", "", EntryFlag::None, QuickSection::System},
                     Clocks::Domain::Memory);
 #else
     t << LocalChoice(
-        "handheld_clock_profile",
-        {"Handheld Clock Profile",
-         "Memory and GPU clocks while undocked."},
+        "handheld_clock_profile", {"Handheld Clock Profile"},
         [] { return static_cast<int>(GetClockProfile()); },
         [](int value) { SetClockProfile(static_cast<ClockProfile>(value)); },
         static_cast<int>(ClockProfile::Unchanged), kClockProfileNames);
@@ -928,12 +902,9 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
 
     t.Group("On-Screen");
     t.Ini("Renderer");
-    t << Toggle({"Show FPS Counter", "Draws a framerate counter over the game.", EntryFlag::None,
-                 QuickSection::Display},
+    t << Toggle({"Show FPS Counter", "", EntryFlag::None, QuickSection::Display},
                 Settings::values.show_fps);
-    t << Toggle({"Shader Compile Notice",
-                 "Note on screen while shaders are being compiled.", EntryFlag::None,
-                 QuickSection::Display},
+    t << Toggle({"Shader Compile Notice", "", EntryFlag::None, QuickSection::Display},
                 Settings::values.show_shader_compile_notice);
 
     t.Group("Quick Menu");
@@ -944,24 +915,17 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                    IsPauseInQuickMenu, SetPauseInQuickMenu, true);
 
     t.Group("Library");
-    t << LocalBool("download_covers",
-                   {"Download Covers",
-                    "Fetches box art from GameTDB."},
-                   AreCoverDownloadsEnabled, SetCoverDownloadsEnabled, true);
-    t << LocalBool("animated_banners",
-                   {"Animated Banners",
-                    "Shows the title's banner in the library."},
-                   AreAnimatedBannersEnabled, SetAnimatedBannersEnabled, true);
-    t << LocalBool("banner_sound",
-                   {"Banner Sound",
-                    "Plays the banner's jingle when a title is highlighted."},
-                   IsBannerSoundEnabled, SetBannerSoundEnabled, true);
+    t << LocalBool("download_covers", {"Download Covers"}, AreCoverDownloadsEnabled,
+                   SetCoverDownloadsEnabled, true);
+    t << LocalBool("animated_banners", {"Animated Banners"}, AreAnimatedBannersEnabled,
+                   SetAnimatedBannersEnabled, true);
+    t << LocalBool("banner_sound", {"Banner Sound"}, IsBannerSoundEnabled, SetBannerSoundEnabled,
+                   true);
 
     t.Group("Updates");
     if constexpr (kSelfUpdateSupported) {
         t << LocalChoice(
-            "update_channel",
-            {"Update Channel", "Which GitHub releases the updater offers you."},
+            "update_channel", {"Update Channel"},
             [] { return static_cast<int>(GetUpdateChannel()); },
             [](int value) { SetUpdateChannel(static_cast<UpdateChannel>(value)); }, 0,
             kUpdateChannelNames);
@@ -970,16 +934,16 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                    {"Show What's New", "Shows the release notes card after an update."},
                    IsWhatsNewCardEnabled, SetWhatsNewCardEnabled, true);
     if constexpr (kSelfUpdateSupported) {
-        t << Modal({"Check for Updates", "Checks whether a newer build is available."},
-                   SettingsModal::CheckForUpdates, [] { return std::string{CurrentVersion()}; });
+        t << Modal({"Check for Updates"}, SettingsModal::CheckForUpdates,
+                   [] { return std::string{CurrentVersion()}; });
     }
-    t << Modal({"Release Notes", "Shows what's changed since the last version."},
-               SettingsModal::ReleaseNotes, [] { return std::string{CurrentVersion()}; });
+    t << Modal({"Release Notes"}, SettingsModal::ReleaseNotes,
+               [] { return std::string{CurrentVersion()}; });
 
     t.Group("Maintenance");
     t << Modal({"Reset All Settings",
                 "Returns every setting to a preset. Folders, titles, saves, etc. are untouched."},
-               SettingsModal::ResetDefaults, [] { return std::string{"Choose"}; });
+               SettingsModal::ResetDefaults, [] { return std::string{}; });
 }
 
 void BuildGraphics(std::vector<SettingEntry>& out) {
@@ -989,11 +953,11 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
 
     t.Group("Backend");
     t << GraphicsApiEntry();
-    t << Toggle({"SPIR-V Shader Generation",
-                 "Emits SPIR-V directly instead of going through GLSL.", EntryFlag::Restart},
-                v.spirv_shader_gen);
+    t << Toggle(
+        {"SPIR-V Shader Generation", "Emits SPIR-V directly instead of GLSL."},
+        v.spirv_shader_gen);
     t << Toggle({"Disable SPIR-V Optimizer",
-                 "Skips the SPIR-V optimiser. Compiles faster, runs (slightly) slower.", EntryFlag::Restart},
+                 "Skips the SPIR-V optimiser. Compiles faster, runs (slightly) slower."},
                 v.disable_spirv_optimizer);
 
     t.Group("Shaders");
@@ -1002,7 +966,7 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
                  EntryFlag::None, QuickSection::Graphics},
                 v.use_hw_shader);
     t << Toggle({"Accurate Shader Multiplication",
-                 "Matches the PICA's multiply edge cases. Fixes geometry bugs, costs speed."},
+                 "Fixes some geometry bugs at the cost of some performance"},
                 v.shaders_accurate_mul);
     t << Toggle({"Shader JIT",
                  "Compiles CPU-side PICA shaders to native code instead of interpreting them."},
@@ -1011,7 +975,7 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
                  "Builds shaders on a background thread. Cuts hitching at the cost of one-time visual bugs."},
                 v.async_shader_compilation);
     t << Toggle({"Async Vertex Shader Compilation",
-                 "Builds vertex shaders on the background thread. May cause temporary visual issues."},
+                 "Introduces slight visual artefacts during compilation but runs faster"},
                 v.async_vertex_shader_compilation);
     t << Toggle({"Disk Shader Cache",
                  "Keeps compiled shaders on the SD card so later runs hitch less."},
@@ -1019,22 +983,19 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
     t << ClearShaderCacheEntry();
 
     t.Group("Threading");
-    t << Toggle({"Async GPU", "Runs PICA and renderer work on their own host thread.",
-                 EntryFlag::Restart},
-                v.async_gpu_emulation);
+    t << Toggle({"Async GPU", "Runs the emulated GPU on its own thread"}, v.async_gpu_emulation);
     t << Toggle({"Strict GPU Sync", "Drains the GPU queue after every trigger. For debugging."},
                 v.strict_gpu_sync);
     t << Toggle({"Async Presentation", "Hands finished frames to the display from another thread."},
                 v.async_presentation);
 
     t.Group("Presentation");
-    t << Toggle({"VSync", "Waits for the display before presenting, which removes tearing."},
+    t << Toggle({"VSync", "Turn off to let games run faster than the display's refresh rate."},
                 v.use_vsync);
     t << Toggle({"Detect Display Refresh Rate",
                  "Reads the panel's real refresh rate instead of assuming 60 Hz."},
                 v.use_display_refresh_rate_detection);
-    t << Toggle({"Skip Duplicate Frames", "Skips presenting a frame the game did not redraw."},
-                v.use_skip_duplicate_frames);
+    t << Toggle({"Skip Duplicate Frames"}, v.use_skip_duplicate_frames);
 
 #ifdef ENABLE_LSFG
     t.Group("Frame Generation");
@@ -1049,21 +1010,14 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
                  "Lets frame generation exceed 60 fps. Only useful on an overclocked display."},
                 v.frame_generation_high_refresh);
 #endif
-    t << Toggle({"Frame Gen Performance Mode",
-                 "Trades interpolation quality for a cheaper chain."},
+    t << Toggle({"Frame Gen Performance Mode", "Trades visual quality for better performance"},
                 v.frame_generation_performance_mode);
-    t << Number({"Frame Gen Flow Scale",
-                 "Optical-flow resolution. Cost grows with the square of this."},
-                v.frame_generation_flow_scale, 12, 100, 1, "%");
+    t << Number({"Frame Gen Flow Scale"}, v.frame_generation_flow_scale, 12, 100, 1, "%");
 #endif
 
     t.Group("Accuracy");
-    t << Toggle({"Simulate 3DS GPU Timings",
-                 "Makes draws take as long as they would on hardware. Fixes some timing bugs."},
-                v.simulate_3ds_gpu_timings);
-    t << Number({"Render Thread Delay",
-                 "Holds the game's render thread back, for games that outrun their own GPU."},
-                v.delay_game_render_thread_us, 0, 10000, 100, " us");
+    t << Toggle({"Simulate 3DS GPU Timings"}, v.simulate_3ds_gpu_timings);
+    t << Number({"Render Thread Delay"}, v.delay_game_render_thread_us, 0, 10000, 100, " us");
 }
 
 void BuildEnhancements(std::vector<SettingEntry>& out) {
@@ -1073,18 +1027,14 @@ void BuildEnhancements(std::vector<SettingEntry>& out) {
 
     t.Group("Resolution");
     t << ResolutionEntry();
-    t << Relayout(Toggle({"Integer Scaling",
-                          "Only scales the screens by whole numbers (sharper, with letterboxing).",
-                          EntryFlag::None, QuickSection::Graphics},
+    t << Relayout(Toggle({"Integer Scaling", "", EntryFlag::None, QuickSection::Graphics},
                          v.use_integer_scaling));
 
     t.Group("Filtering");
-    t << Toggle({"Linear Filtering", "Samples the 3DS screens smoothly rather than blockily.",
-                 EntryFlag::None, QuickSection::Graphics},
-                v.filter_mode);
-    t << Choice({"Texture Filter", "Upscales game textures. Anything but None costs GPU time.",
-                 EntryFlag::None, QuickSection::Graphics},
-                v.texture_filter, kTextureFilterNames);
+    t << Toggle({"Linear Filtering", "", EntryFlag::None, QuickSection::Graphics}, v.filter_mode);
+    t << Choice(
+        {"Texture Filter", "Upscales game textures.", EntryFlag::None, QuickSection::Graphics},
+        v.texture_filter, kTextureFilterNames);
     t << Choice({"Texture Sampling", "Overrides how the game asked its textures to be sampled.",
                  EntryFlag::None, QuickSection::Graphics},
                 v.texture_sampling, kTextureSamplingNames);
@@ -1099,13 +1049,10 @@ void BuildEnhancements(std::vector<SettingEntry>& out) {
                  EntryFlag::None, QuickSection::Graphics},
                 v.custom_textures);
     t << Toggle({"Preload Custom Textures",
-                 "Loads the whole pack at boot. Costs memory, avoids in-game hitches."},
+                 "Loads all custom textures at boot. Can cause memory issues but avoids hitching."},
                 v.preload_textures);
     t << Toggle({"Async Custom Texture Loading", "Decodes pack textures on background threads."},
                 v.async_custom_loading);
-    t << Toggle({"Dump Textures", "Writes the game's textures out so a pack can be built.",
-                 EntryFlag::Restart},
-                v.dump_textures);
 }
 
 void BuildStereo3D(std::vector<SettingEntry>& out) {
@@ -1116,27 +1063,20 @@ void BuildStereo3D(std::vector<SettingEntry>& out) {
     t.Ini("Renderer");
     t << StereoModeEntry();
     t << StereoDepthEntry();
-    t << Toggle({"Swap Eyes", "Sends each eye's image to the other eye.", EntryFlag::None,
-                 QuickSection::Stereo},
-                v.swap_eyes_3d);
-    t << Choice({"Eye Rendered In 2D", "Which eye is shown when 3D is off.", EntryFlag::None,
-                 QuickSection::Stereo},
+    t << Toggle({"Swap Eyes", "", EntryFlag::None, QuickSection::Stereo}, v.swap_eyes_3d);
+    t << Choice({"Eye Rendered In 2D", "", EntryFlag::None, QuickSection::Stereo},
                 v.mono_render_option, kMonoEyeNames);
     t << DisableRightEyeEntry();
 
     t.Group("Nintendo Labo VR");
     t.Ini("Layout");
-    t << Relayout(Number({"Labo VR Image Size", "Size of each eye's image in the headset.",
-                          EntryFlag::None, QuickSection::Stereo},
+    t << Relayout(Number({"Labo VR Image Size", "", EntryFlag::None, QuickSection::Stereo},
                          v.cardboard_screen_size, 30, 100, 5, "%"));
-    t << Relayout(WithDefault(Number({"Labo VR Horizontal Align",
-                                      "Shifts both eyes sideways to line up with the lenses.",
-                                      EntryFlag::None, QuickSection::Stereo},
-                                     v.cardboard_x_shift, -100, 100, 5, "%"),
-                              "35"));
-    t << Relayout(Number({"Labo VR Vertical Align",
-                          "Shifts both eyes up or down to line up with the lenses.",
-                          EntryFlag::None, QuickSection::Stereo},
+    t << Relayout(
+        WithDefault(Number({"Labo VR Horizontal Align", "", EntryFlag::None, QuickSection::Stereo},
+                           v.cardboard_x_shift, -100, 100, 5, "%"),
+                    "35"));
+    t << Relayout(Number({"Labo VR Vertical Align", "", EntryFlag::None, QuickSection::Stereo},
                          v.cardboard_y_shift, -100, 100, 5, "%"));
 }
 
@@ -1146,13 +1086,10 @@ void BuildAudio(std::vector<SettingEntry>& out) {
     t.Ini("Audio");
 
     t.Group("Output");
-    t << Choice({"Audio Emulation", "HLE is fast, LLE runs the real DSP firmware and is accurate.",
-                 EntryFlag::Restart},
+    t << Choice({"Audio Emulation", "HLE is more performant while LLE is more accurate."},
                 v.audio_emulation, kAudioEmulationNames);
-    t << Percent({"Volume", "Output volume.", EntryFlag::None, QuickSection::Audio}, v.volume, 0,
-                 100, 5);
-    t << Toggle({"Simulate Headphones", "Tells the game headphones are plugged in.",
-                 EntryFlag::None, QuickSection::Audio},
+    t << Percent({"Volume", "", EntryFlag::None, QuickSection::Audio}, v.volume, 0, 100, 5);
+    t << Toggle({"Simulate Headphones", "", EntryFlag::None, QuickSection::Audio},
                 v.simulate_headphones_plugged);
 
 #ifdef __SWITCH2__
@@ -1176,53 +1113,41 @@ void BuildLayout(std::vector<SettingEntry>& out) {
     t << CustomLayoutsEntry();
     t << SwapScreensEntry();
     t.Ini("Layout");
-    t << Relayout(Number({"Screen Gap", "Space left between the two screens.", EntryFlag::None,
-                          QuickSection::Display},
-                         v.screen_gap, 0, 200, 4, " px"));
+    t << Relayout(Number({"Screen Gap", "", EntryFlag::None, QuickSection::Display}, v.screen_gap,
+                         0, 200, 4, " px"));
     t << LargeScreenProportionEntry();
     t << Relayout(Toggle({"Rotated Stack Equal Width",
-                          "Widens the smaller screen to match the other in the rotated vertical "
-                          "stacks.",
+                          "Sets the size of both screens equal in vertical orientations.",
                           EntryFlag::None, QuickSection::Display},
                          v.upright_equal_width));
     t.Ini("Switch");
     t << LocalBool("stretch_fullscreen",
-                   {"Stretch Fullscreen",
-                    "Fills the whole display in the single-screen layouts.", EntryFlag::None,
-                    QuickSection::Display},
+                   {"Stretch Fullscreen", "", EntryFlag::None, QuickSection::Display},
                    IsFullscreenStretchEnabled, SetFullscreenStretchEnabled, false);
 
     t.Group("Screen Overlay");
     t.Ini("Layout");
-    t << Relayout(Choice({"Overlay Screen Position",
-                          "Where the small screen sits inside the big one.", EntryFlag::None,
-                          QuickSection::Display},
+    t << Relayout(Choice({"Overlay Screen Position", "", EntryFlag::None, QuickSection::Display},
                          v.overlay_screen_position, kOverlayPositionNames));
-    t << Relayout(Number({"Overlay Screen Size", "Width of the overlaid screen.", EntryFlag::None,
-                          QuickSection::Display},
+    t << Relayout(Number({"Overlay Screen Size", "", EntryFlag::None, QuickSection::Display},
                          v.overlay_screen_size, 10, 60, 5, "%"));
-    t << Relayout(Number({"Overlay Screen Opacity", "How solid the overlaid screen is drawn.",
-                          EntryFlag::None, QuickSection::Display},
+    t << Relayout(Number({"Overlay Screen Opacity", "", EntryFlag::None, QuickSection::Display},
                          v.overlay_screen_opacity, 10, 100, 10, "%"));
 
     t.Group("Padding");
-    t << Relayout(Number({"Top Screen Padding X", "Blank space beside the top screen."},
-                         v.screen_top_leftright_padding, 0, 200, 4, " px"));
-    t << Relayout(Number({"Top Screen Padding Y", "Blank space above and below the top screen."},
-                         v.screen_top_topbottom_padding, 0, 200, 4, " px"));
-    t << Relayout(Number({"Bottom Screen Padding X", "Blank space beside the bottom screen."},
-                         v.screen_bottom_leftright_padding, 0, 200, 4, " px"));
-    t << Relayout(Number({"Bottom Screen Padding Y",
-                          "Blank space above and below the bottom screen."},
-                         v.screen_bottom_topbottom_padding, 0, 200, 4, " px"));
+    t << Relayout(
+        Number({"Top Screen Padding X"}, v.screen_top_leftright_padding, 0, 200, 4, " px"));
+    t << Relayout(
+        Number({"Top Screen Padding Y"}, v.screen_top_topbottom_padding, 0, 200, 4, " px"));
+    t << Relayout(
+        Number({"Bottom Screen Padding X"}, v.screen_bottom_leftright_padding, 0, 200, 4, " px"));
+    t << Relayout(
+        Number({"Bottom Screen Padding Y"}, v.screen_bottom_topbottom_padding, 0, 200, 4, " px"));
 
     t.Group("Background");
-    t << ColorChannel({"Background Red", "Red channel of the colour behind the screens."},
-                      v.bg_red);
-    t << ColorChannel({"Background Green", "Green channel of the colour behind the screens."},
-                      v.bg_green);
-    t << ColorChannel({"Background Blue", "Blue channel of the colour behind the screens."},
-                      v.bg_blue);
+    t << ColorChannel({"Background Red"}, v.bg_red);
+    t << ColorChannel({"Background Green"}, v.bg_green);
+    t << ColorChannel({"Background Blue"}, v.bg_blue);
 
     t.Group("Menu");
     t.Ini("Switch");
@@ -1250,8 +1175,7 @@ void BuildControls(std::vector<SettingEntry>& out) {
     t.Ini("Controls");
 
     t.Group("Buttons");
-    t << Modal({"Controller Mapping", "Which Switch button drives each 3DS control."},
-               SettingsModal::ControllerMap, [] { return std::string{"Configure"}; });
+    t << Modal({"Controller Mapping"}, SettingsModal::ControllerMap, [] { return std::string{}; });
     t << Toggle({"Use Artic Base Controller",
                  "Takes input from the real 3DS while connected over Artic Base."},
                 Settings::values.use_artic_base_controller);
@@ -1260,9 +1184,7 @@ void BuildControls(std::vector<SettingEntry>& out) {
     t.Ini("Switch");
     t << PointerModeEntry();
     t << LocalEnum(
-        "pointer_source",
-        {"Touch Pointer Source", "What moves the pointer across the 3DS touch screen.",
-         EntryFlag::None, QuickSection::Input},
+        "pointer_source", {"Touch Pointer Source", "", EntryFlag::None, QuickSection::Input},
         [] { return static_cast<int>(GetPointerSource()); },
         [](int value) { SetPointerSource(static_cast<PointerSource>(value)); }, 0,
         NumPointerSources,
@@ -1270,15 +1192,12 @@ void BuildControls(std::vector<SettingEntry>& out) {
 
     t.Group("Motion");
     t << LocalEnum(
-        "gyro_source", {"Gyro Source", "Which controller's motion sensor is read.",
-                        EntryFlag::None, QuickSection::Input},
+        "gyro_source", {"Gyro Source", "", EntryFlag::None, QuickSection::Input},
         [] { return static_cast<int>(GetGyroSource()); },
         [](int value) { SetGyroSource(static_cast<GyroSource>(value)); }, 0, NumGyroSources,
         [](int value) { return GyroSourceName(static_cast<GyroSource>(value)); });
     t << LocalEnum(
-        "gyro_orientation",
-        {"Gyro Orientation", "Which way up the console is held, so motion maps correctly.",
-         EntryFlag::None, QuickSection::Input},
+        "gyro_orientation", {"Gyro Orientation", "", EntryFlag::None, QuickSection::Input},
         [] { return static_cast<int>(GetGyroOrientation()); },
         [](int value) { SetGyroOrientation(static_cast<GyroOrientation>(value)); }, 0,
         NumGyroOrientations,
@@ -1293,67 +1212,53 @@ void BuildSystem(std::vector<SettingEntry>& out) {
 
     t.Group("Console");
     t.Ini("Core");
-    t << WithDefault(Toggle({"New 3DS Mode",
-                             "Emulates a New 3DS. Doubles the emulated cores, costs performance in "
-                             "games that do not need them.",
-                             EntryFlag::Restart},
-                            v.is_new_3ds),
-                     "false");
+    t << WithDefault(
+        Toggle({"New 3DS Mode", "Emulates a New 3DS with extra RAM and 4 CPU cores."},
+               v.is_new_3ds),
+        "false");
     t.Ini("System");
     t << RegionEntry();
-    t << Toggle({"Region Free Patch", "Patches out the region check so imports will boot."},
-                v.apply_region_free_patch);
+    t << Toggle({"Region Free Patch"}, v.apply_region_free_patch);
 
     t.Group("Profile");
-    t << Modal({"Username", "Name the emulated console answers to."}, SettingsModal::Username,
-               [] {
-                   const std::string name = GetProfileUsername();
-                   return name.empty() ? std::string{"Not set"} : name;
-               });
+    t << Modal({"Username"}, SettingsModal::Username, [] {
+        const std::string name = GetProfileUsername();
+        return name.empty() ? std::string{"Not set"} : name;
+    });
     t << BirthMonthEntry();
     t << BirthDayEntry();
-    t << ProfileChoice({"System Language", "Language games ask the console for."},
-                       ProfileValue::Language, kLanguageNames);
-    t << Modal({"Country", "Country the console reports. Games check this against the region."},
-               SettingsModal::Country, [] {
-                   const std::string name{ProfileCountryName()};
-                   return IsCountryValidForRegion(GetProfileCountry()) ? name
-                                                                      : name + " (wrong region)";
-               });
-    t << ProfileChoice({"Sound Output", "Speaker arrangement the console reports."},
-                       ProfileValue::SoundMode, kSoundOutputNames);
+    t << ProfileChoice({"System Language"}, ProfileValue::Language, kLanguageNames);
+    t << Modal({"Country"}, SettingsModal::Country, [] {
+        const std::string name{ProfileCountryName()};
+        return IsCountryValidForRegion(GetProfileCountry()) ? name : name + " (wrong region)";
+    });
+    t << ProfileChoice({"Sound Output"}, ProfileValue::SoundMode, kSoundOutputNames);
     t << PlayCoinsEntry();
     t << SystemSetupEntry();
 
     t.Group("Clock");
-    t << Choice({"Clock Source", "Where the emulated clock starts from."}, v.init_clock,
-                kInitClockNames);
-    t << PersistedModal({"Fixed Clock Time", "The date and time a fixed clock starts at."},
-                        SettingsModal::FixedClock, v.init_time, GetFixedClockText);
+    t << Choice({"Clock Source"}, v.init_clock, kInitClockNames);
+    t << PersistedModal({"Fixed Clock Time"}, SettingsModal::FixedClock, v.init_time,
+                        GetFixedClockText);
     t << ClockOffsetEntry();
-    t << Choice({"Initial Ticks", "What the CPU tick counter starts at."}, v.init_ticks_type,
-                kInitTicksNames);
-    t << PersistedModal({"Initial Ticks Value", "The tick count a fixed start uses."},
-                        SettingsModal::InitTicksValue, v.init_ticks_override, GetInitTicksText);
+    t << Choice({"Initial Ticks"}, v.init_ticks_type, kInitTicksNames);
+    t << PersistedModal({"Initial Ticks Value"}, SettingsModal::InitTicksValue,
+                        v.init_ticks_override, GetInitTicksText);
 
     t.Group("Modules");
-    t << Toggle({"LLE Applets", "Runs the console's own applets instead of the built-in ones.",
-                 EntryFlag::Restart},
+    t << Toggle({"LLE Applets", "Runs the console's own applets instead of the built-in ones."},
                 v.lle_applets);
-    t << Toggle({"Required Online LLE Modules",
-                 "Loads the real sysmodules some online games insist on.", EntryFlag::Restart},
-                v.enable_required_online_lle_modules);
+    t << Toggle(
+        {"Required Online LLE Modules", "Loads the real sysmodules some online games insist on."},
+        v.enable_required_online_lle_modules);
 
     t.Group("Plugins");
-    t << Toggle({"Plugin Loader", "Loads 3GX plugins for the running game.", EntryFlag::Restart},
+    t << Toggle({"Plugin Loader", "Loads 3GX plugins for the running game."},
                 v.plugin_loader_enabled);
-    t << Toggle({"Allow Games To Change Plugin Loader",
-                 "Lets the game turn the plugin loader on and off itself."},
-                v.allow_plugin_loader);
+    t << Toggle({"Allow Games To Change Plugin Loader"}, v.allow_plugin_loader);
 
     t.Group("Pedometer");
-    t << Number({"Pedometer Steps Per Hour", "Steps the console pretends you walked each hour."},
-                v.steps_per_hour, 0, 10000, 100);
+    t << Number({"Pedometer Steps Per Hour"}, v.steps_per_hour, 0, 10000, 100);
 }
 
 void BuildConsole(std::vector<SettingEntry>& out) {
@@ -1361,21 +1266,16 @@ void BuildConsole(std::vector<SettingEntry>& out) {
     t.Ini("Debugging");
 
     t.Group("Identity");
-    t << Modal({"Console ID", "The unique ID this console reports. Regenerating changes it."},
-               SettingsModal::ConsoleId, GetConsoleIdText);
-    t << Modal({"MAC Address", "The network address this console reports."},
-               SettingsModal::MacAddress, GetMacAddressText);
-    t << Toggle({"Unique Data Console Type",
-                 "Reads the console model out of the installed unique data."},
-                Settings::values.toggle_unique_data_console_type);
+    t << Modal({"Console ID"}, SettingsModal::ConsoleId, GetConsoleIdText);
+    t << Modal({"MAC Address"}, SettingsModal::MacAddress, GetMacAddressText);
+    t << Toggle({"Unique Data Console Type"}, Settings::values.toggle_unique_data_console_type);
 
     t.Group("Unique Data");
-    t << UniqueDataEntry(UniqueDataFile::SecureInfo, "Region and serial dumped from a real 3DS.");
-    t << UniqueDataEntry(UniqueDataFile::FriendCodeSeed, "Friend code seed dumped from a real 3DS.");
-    t << UniqueDataEntry(UniqueDataFile::Otp, "One-time programmable block dumped from a real 3DS.");
-    t << UniqueDataEntry(UniqueDataFile::Movable, "SD key material dumped from a real 3DS.");
-    t << Modal({"Unlink Console", "Removes the dumped files and stops impersonating that console."},
-               SettingsModal::UnlinkConsole,
+    t << UniqueDataEntry(UniqueDataFile::SecureInfo);
+    t << UniqueDataEntry(UniqueDataFile::FriendCodeSeed);
+    t << UniqueDataEntry(UniqueDataFile::Otp);
+    t << UniqueDataEntry(UniqueDataFile::Movable);
+    t << Modal({"Unlink Console"}, SettingsModal::UnlinkConsole,
                [] { return std::string{IsConsoleLinked() ? "Linked" : "Not linked"}; });
 }
 
@@ -1385,8 +1285,7 @@ void BuildStorage(std::vector<SettingEntry>& out) {
     t.Ini("Data Storage");
 
     t.Group("SD Card");
-    t << Toggle({"Virtual SD Card", "Gives the emulated console an SD card at all."},
-                v.use_virtual_sd);
+    t << Toggle({"Virtual SD Card"}, v.use_virtual_sd);
     t << Toggle({"Async Filesystem Operations",
                  "Runs guest file reads and writes off the emulated CPU thread."},
                 v.async_fs_operations);
@@ -1402,12 +1301,10 @@ void BuildAdvanced(std::vector<SettingEntry>& out) {
 
     t.Group("CPU");
     t.Ini("Core");
-    t << Toggle({"CPU JIT", "Compiles guest ARM11 code. Turning this off is far slower.",
-                 EntryFlag::Restart},
-                v.use_cpu_jit);
-    t << Toggle({"Fastmem", "Maps guest memory straight into the JIT's address space.",
-                 EntryFlag::Restart},
-                v.fastmem);
+    t << Toggle(
+        {"CPU JIT", "Recompiles ARM11 code rather than running it through the interpreter."},
+        v.use_cpu_jit);
+    t << Toggle({"Fastmem", "Maps guest memory straight into the JIT's address space."}, v.fastmem);
 
     t.Group("Speed Hacks");
     t.Ini("Experimental");
@@ -1415,8 +1312,7 @@ void BuildAdvanced(std::vector<SettingEntry>& out) {
                    {"Movie CPU Throttle", "Drops the emulated clock while a cutscene is playing."},
                    IsMovieThrottleEnabled, SetMovieThrottleEnabled, false);
     t << LocalNumber(
-        "movie_cpu_clock_percentage",
-        {"Movie CPU Clock", "The clock the movie throttle drops to."},
+        "movie_cpu_clock_percentage", {"Movie CPU Clock"},
         [] { return static_cast<int>(GetMovieThrottleClockPercentage()); },
         [](int value) { SetMovieThrottleClockPercentage(static_cast<std::int32_t>(value)); }, 45,
         10, 100, 5, "%");
@@ -1429,26 +1325,16 @@ void BuildAdvanced(std::vector<SettingEntry>& out) {
 
     t.Group("Debug");
     t.Ini("Debugging");
-    t << Toggle({"Deterministic Async Operations",
-                 "Makes background work finish in a fixed order, for reproducing bugs."},
-                v.deterministic_async_operations);
-    t << Toggle({"Delay Start For LLE Modules", "Waits for the real sysmodules to come up first."},
-                v.delay_start_for_lle_modules);
-    t << Toggle({"Log Memory Exceptions",
-                 "Dumps guest CPU state when the game walks a bad pointer."},
-                v.enable_exception_handler);
-    t << Toggle({"Renderer Debug", "Turns on the graphics backend's validation layers.",
-                 EntryFlag::Restart},
-                v.renderer_debug);
-    t << Toggle({"Dump Command Buffers", "Writes the GPU command stream out to disk."},
-                v.dump_command_buffers);
+    t << Toggle({"Deterministic Async Operations"}, v.deterministic_async_operations);
+    t << Toggle({"Delay Start For LLE Modules"}, v.delay_start_for_lle_modules);
+    t << Toggle({"Log Memory Exceptions"}, v.enable_exception_handler);
+    t << Toggle({"Renderer Debug"}, v.renderer_debug);
+    t << Toggle({"Dump Command Buffers"}, v.dump_command_buffers);
 
     t.Group("Logging");
-    t << Toggle({"Instant Debug Log", "Flushes every log line immediately. Very slow."},
-                v.instant_debug_log);
+    t << Toggle({"Instant Debug Log"}, v.instant_debug_log);
     t.Ini("Miscellaneous");
-    t << PersistedModal({"Log Filter", "Which subsystems log, and at what level."},
-                        SettingsModal::LogFilter, v.log_filter,
+    t << PersistedModal({"Log Filter"}, SettingsModal::LogFilter, v.log_filter,
                         [] { return Settings::values.log_filter.GetValue(); });
 }
 

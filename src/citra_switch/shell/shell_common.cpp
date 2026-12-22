@@ -96,6 +96,7 @@ Row::Row() : brls::Box(brls::Axis::ROW) {
     detail->setMaxWidth(300);
     detail->setShrink(0);
     detail->setTextColor(ThemeColour("brls/list/listItem_value_color"));
+    detail->setVisibility(brls::Visibility::GONE);
     addView(detail);
 }
 
@@ -109,6 +110,10 @@ void Row::setTextColor(NVGcolor color) {
 
 void Row::setDetailText(const std::string& text) {
     detail->setText(text);
+    const auto visibility = text.empty() ? brls::Visibility::GONE : brls::Visibility::VISIBLE;
+    if (visibility != detail->getVisibility()) {
+        detail->setVisibility(visibility);
+    }
 }
 
 void Row::setDetailTextColor(NVGcolor color) {
