@@ -99,14 +99,20 @@ struct Material {
     std::array<TexCoord, 3> tex_coords{};
     std::array<TexMapper, 3> mappers{};
 
+    std::uint32_t light_set{};
     std::uint32_t fragment_flags{};
+    std::uint32_t light_layer{};
     std::uint32_t fresnel_selector{};
+    std::uint32_t bump_texture{};
+    std::uint32_t bump_mode{};
+    bool bump_renormalize{};
     std::array<Lut, NumLuts> luts{};
 };
 
 struct Vertex {
     Vec3 position{};
     Vec3 normal{0, 0, 1};
+    Vec3 tangent{};
     Vec4 color{1, 1, 1, 1};
     std::array<Vec2, 3> uv{};
     Vec4 bones{};
@@ -127,6 +133,7 @@ struct Shape {
     std::vector<Vertex> vertices;
     std::vector<std::uint16_t> indices;
     std::vector<SubMesh> sub_meshes;
+    bool has_color{};
 };
 
 struct Mesh {
@@ -199,11 +206,27 @@ struct Animation {
 };
 
 struct Light {
+    enum class Type { Fragment, Vertex, Hemisphere, Ambient };
+
+    std::string name;
+    Type type{};
+    bool point{};
+    Vec3 position{};
     Vec3 direction{0, 0, -1};
     Vec4 ambient{};
     Vec4 diffuse{};
     Vec4 specular0{};
     Vec4 specular1{};
+    float lerp{};
+
+    Lut attenuation;
+    float attenuation_scale{};
+    float attenuation_bias{};
+};
+
+struct LightSet {
+    std::uint32_t index{};
+    std::vector<std::string> lights;
 };
 
 struct Scene {
@@ -213,21 +236,22 @@ struct Scene {
     std::vector<Mesh> meshes;
     std::vector<Bone> bones;
     Matrix model_transform;
-    Matrix correction; // Applied to the posed model as a whole.
     Animation skeletal;
     Animation material;
     std::vector<Light> lights;
-    Vec4 global_ambient{};
+    std::vector<LightSet> light_sets;
 };
 
 /// The animated state of a scene at one point in time.
 struct Pose {
+    Matrix spin;
+    Matrix root;
     std::vector<Matrix> bone_world;
     std::vector<Material> materials;
     std::vector<std::uint32_t> draw_order;
 };
 
 float AnimationFrame(const Animation& animation, float frame);
-void Evaluate(const Scene& scene, float frame, const Matrix& view, Pose& pose);
+void Evaluate(const Scene& scene, float frame, float spin, const Matrix& view, Pose& pose);
 
 } // namespace SwitchFrontend::Banner

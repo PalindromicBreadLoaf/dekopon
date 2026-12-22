@@ -2,6 +2,8 @@
 // Copyright(c) 2026: PalindromicBreadLoaf(palindromicbreadloaf@tuta.com)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <algorithm>
+
 #include "citra_switch/banner/banner_view.h"
 #include "common/horizon_thread.h"
 
@@ -12,6 +14,7 @@ namespace {
 constexpr std::chrono::milliseconds LoadDelay{200};
 constexpr std::chrono::milliseconds SoundDelay{500};
 constexpr float FramesPerSecond = 60.0f;
+constexpr float LongestStep = 0.1f;
 constexpr float Aspect = 480.0f / 288.0f;
 constexpr std::size_t CachedBanners = 16;
 
@@ -90,6 +93,8 @@ const BannerView::Entry* BannerView::Cached() {
 void BannerView::Show(const Entry& entry) {
     loaded = wanted;
     loaded_at = Clock::now();
+    ticked_at = loaded_at;
+    spin.Reset();
     has_frame = false;
     has_model = false;
     pending_sound = entry.sound;
@@ -134,7 +139,12 @@ void BannerView::Tick(bool on_screen, bool animate, bool sound) {
     }
     if (animate && has_model) {
         const std::chrono::duration<float> elapsed = now - loaded_at;
-        renderer->Render(elapsed.count() * FramesPerSecond);
+        const std::chrono::duration<float> step = now - ticked_at;
+        const float seconds = std::clamp(step.count(), 0.0f, LongestStep);
+        ticked_at = now;
+        spin.Feed(PollLauncherMotion(), seconds);
+        spin.Advance(seconds);
+        renderer->Render(elapsed.count() * FramesPerSecond, spin.Angle());
         has_frame = true;
     }
 }

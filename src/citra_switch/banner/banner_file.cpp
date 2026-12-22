@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <string_view>
 
 #include "citra_switch/banner/banner_file.h"
 
@@ -162,6 +163,20 @@ Language ChooseLanguage(int region, int system_language, char product_region) {
     }
 }
 
+namespace {
+
+void ReplaceTextures(Scene& scene, const std::vector<Texture>& replacements) {
+    for (Texture& texture : scene.textures) {
+        const auto replacement =
+            std::ranges::find(replacements, std::string_view{texture.name}, &Texture::name);
+        if (!texture.name.empty() && replacement != replacements.end()) {
+            texture = *replacement;
+        }
+    }
+}
+
+} // namespace
+
 std::vector<Scene> LoadScenes(std::span<const std::uint8_t> banner, Language language) {
     const Bytes in{banner};
     if (banner.size() < HeaderSize || !in.Magic(0, "CBMD")) {
@@ -198,16 +213,16 @@ std::vector<Scene> LoadScenes(std::span<const std::uint8_t> banner, Language lan
 
     Scene scene;
     if (ParseCgfx(localised, scene)) {
+        if (has_common && scene.light_sets.empty()) {
+            scene.lights = scenes[0].lights;
+            scene.light_sets = scenes[0].light_sets;
+        }
+        if (has_common) {
+            ReplaceTextures(scenes[0], scene.textures);
+        }
         scenes.push_back(std::move(scene));
     } else if (has_common) {
-        for (Texture& replacement : ParseCgfxTextures(localised)) {
-            for (Texture& texture : scenes[0].textures) {
-                if (texture.name == replacement.name) {
-                    texture = std::move(replacement);
-                    break;
-                }
-            }
-        }
+        ReplaceTextures(scenes[0], ParseCgfxTextures(localised));
     }
     return scenes;
 }

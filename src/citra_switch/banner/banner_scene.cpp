@@ -85,35 +85,50 @@ Matrix AnimatedLocal(const Bone& bone, const AnimElement* element, float frame) 
     return Compose(scale, rotation, translation);
 }
 
-void Billboard(Matrix& world, const Bone& bone, const Matrix& view) {
+Vec3 Cross(const Vec3& a, const Vec3& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+}
+
+enum BillboardMode : std::uint32_t {
+    World = 1,
+    WorldViewpoint,
+    Screen,
+    ScreenViewpoint,
+    YAxial,
+    YAxialViewpoint,
+};
+
+void Billboard(Matrix& world, const Matrix& local, std::uint32_t mode, const Matrix& view) {
     Matrix in_view = Multiply(view, world);
 
-    std::array<Vec3, 3> columns;
     std::array<float, 3> scale;
     for (int c = 0; c < 3; ++c) {
-        columns[c] = {in_view.m[c], in_view.m[4 + c], in_view.m[8 + c]};
-        scale[c] = std::sqrt(columns[c][0] * columns[c][0] + columns[c][1] * columns[c][1] +
-                             columns[c][2] * columns[c][2]);
+        scale[c] = std::sqrt(in_view.m[c] * in_view.m[c] + in_view.m[4 + c] * in_view.m[4 + c] +
+                             in_view.m[8 + c] * in_view.m[8 + c]);
     }
 
-    Vec3 x{1, 0, 0};
-    Vec3 y{0, 1, 0};
+    const bool viewpoint =
+        mode == WorldViewpoint || mode == ScreenViewpoint || mode == YAxialViewpoint;
     Vec3 z{0, 0, 1};
-    const bool y_axial = bone.billboard >= 6;
-    if (y_axial) {
-        y = Normalize(columns[1]);
-        x = Normalize({y[1], -y[0], 0});
-        z = {x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]};
+    if (viewpoint) {
+        z = Normalize({-in_view.m[3], -in_view.m[7], -in_view.m[11]});
     }
-    const float roll = std::cos(bone.rotation[2]);
-    const float pitch = std::sin(bone.rotation[2]);
-    const Vec3 rolled_x{x[0] * roll + y[0] * pitch, x[1] * roll + y[1] * pitch,
-                        x[2] * roll + y[2] * pitch};
-    const Vec3 rolled_y{y[0] * roll - x[0] * pitch, y[1] * roll - x[1] * pitch,
-                        y[2] * roll - x[2] * pitch};
+    Vec3 y;
+    if (mode == Screen || mode == ScreenViewpoint) {
+        const float roll = std::atan2(local.m[4], local.m[0]);
+        y = {-std::sin(roll), std::cos(roll), 0};
+    } else {
+        y = Normalize({in_view.m[1], in_view.m[5], in_view.m[9]});
+    }
+    const Vec3 x = Normalize(Cross(y, z));
+    if (mode == YAxial || mode == YAxialViewpoint) {
+        z = Cross(x, y);
+    } else {
+        y = Cross(z, x);
+    }
     for (int row = 0; row < 3; ++row) {
-        in_view.m[row * 4 + 0] = rolled_x[row] * scale[0];
-        in_view.m[row * 4 + 1] = rolled_y[row] * scale[1];
+        in_view.m[row * 4 + 0] = x[row] * scale[0];
+        in_view.m[row * 4 + 1] = y[row] * scale[1];
         in_view.m[row * 4 + 2] = z[row] * scale[2];
     }
     world = Multiply(Inverse(view), in_view);
@@ -215,7 +230,7 @@ void SortMeshes(const Scene& scene, const Matrix& view, Pose& pose) {
         float depth = 0;
         if (layer != 0) {
             const SubMesh& sub = shape.sub_meshes.front();
-            Matrix world = scene.model_transform;
+            Matrix world = pose.root;
             if (!sub.bones.empty() && sub.bones[0] < pose.bone_world.size()) {
                 world = pose.bone_world[sub.bones[0]];
                 if (sub.smooth) {
@@ -336,9 +351,12 @@ float AnimationFrame(const Animation& animation, float frame) {
     return animation.loop ? std::fmod(frame, animation.frames) : std::min(frame, animation.frames);
 }
 
-void Evaluate(const Scene& scene, float frame, const Matrix& view, Pose& pose) {
+void Evaluate(const Scene& scene, float frame, float spin, const Matrix& view, Pose& pose) {
+    pose.spin = Compose({1, 1, 1}, {0, spin, 0}, {0, 0, 0});
+    pose.root = Multiply(pose.spin, scene.model_transform);
     const float skeletal_frame = AnimationFrame(scene.skeletal, frame);
-    pose.bone_world.assign(scene.bones.size(), scene.model_transform);
+    pose.bone_world.assign(scene.bones.size(), pose.root);
+    std::vector<Matrix> locals(scene.bones.size());
     for (std::size_t i = 0; i < scene.bones.size(); ++i) {
         const Bone& bone = scene.bones[i];
         const AnimElement* element = nullptr;
@@ -350,10 +368,15 @@ void Evaluate(const Scene& scene, float frame, const Matrix& view, Pose& pose) {
         }
         const Matrix& parent = bone.parent >= 0 && static_cast<std::size_t>(bone.parent) < i
                                    ? pose.bone_world[bone.parent]
-                                   : scene.model_transform;
-        pose.bone_world[i] = Multiply(parent, AnimatedLocal(bone, element, skeletal_frame));
-        if (bone.billboard != 0) {
-            Billboard(pose.bone_world[i], bone, view);
+                                   : pose.root;
+        const Matrix local = AnimatedLocal(bone, element, skeletal_frame);
+        pose.bone_world[i] = Multiply(parent, local);
+        locals[i] = local;
+    }
+
+    for (std::size_t i = 0; i < scene.bones.size(); ++i) {
+        if (scene.bones[i].billboard != 0) {
+            Billboard(pose.bone_world[i], locals[i], scene.bones[i].billboard, view);
         }
     }
 
@@ -371,7 +394,7 @@ void Evaluate(const Scene& scene, float frame, const Matrix& view, Pose& pose) {
             }
         }
     }
-    SortMeshes(scene, Multiply(view, scene.correction), pose);
+    SortMeshes(scene, view, pose);
 }
 
 } // namespace SwitchFrontend::Banner

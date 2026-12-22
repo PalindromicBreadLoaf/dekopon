@@ -277,7 +277,7 @@ struct Renderer::Impl {
     void BindPipeline() {
         cmdbuf.bindShaders(DkStageFlag_GraphicsMask, {banner_vertex, banner_fragment});
 
-        std::array<DkVtxAttribState, 8> attributes{};
+        std::array<DkVtxAttribState, 9> attributes{};
         const auto attribute = [](std::size_t offset, DkVtxAttribSize size) {
             DkVtxAttribState state{};
             state.offset = static_cast<std::uint32_t>(offset);
@@ -294,6 +294,7 @@ struct Renderer::Impl {
         }
         attributes[6] = attribute(offsetof(Vertex, bones), DkVtxAttribSize_4x32);
         attributes[7] = attribute(offsetof(Vertex, weights), DkVtxAttribSize_4x32);
+        attributes[8] = attribute(offsetof(Vertex, tangent), DkVtxAttribSize_3x32);
         cmdbuf.bindVtxAttribState(attributes);
         cmdbuf.bindVtxBufferState({{sizeof(Vertex), 0}});
 
@@ -345,7 +346,7 @@ struct Renderer::Impl {
         }
     }
 
-    void Render(float frame) {
+    void Render(float frame, float spin) {
         render_commands.begin(cmdbuf);
 
         dk::ImageView color_view{color};
@@ -362,7 +363,7 @@ struct Renderer::Impl {
         const float aspect = static_cast<float>(TargetWidth) / TargetHeight;
         const Matrix view = ViewMatrix();
         for (Layer& layer : layers) {
-            Evaluate(*layer.scene, frame, view, layer.pose);
+            Evaluate(*layer.scene, frame, spin, view, layer.pose);
             for (const std::uint32_t index : layer.pose.draw_order) {
                 const Mesh& mesh = layer.scene->meshes[index];
                 const Shape& shape = layer.scene->shapes[mesh.shape];
@@ -370,11 +371,15 @@ struct Renderer::Impl {
                 BindMaterial(layer, material);
 
                 MaterialUniforms material_uniforms;
-                FillMaterialUniforms(*layer.scene, material, material_uniforms);
+                FillMaterialUniforms(*layer.scene, layer.pose, material, material_uniforms);
                 Push(DrawSize, MaterialSize, material_uniforms);
-                if (material_uniforms.lighting[2] != 0) {
-                    LutUniforms luts;
-                    FillLutUniforms(material, luts);
+                const bool attenuated =
+                    std::ranges::any_of(material_uniforms.lights, [](const LightUniforms& light) {
+                        return light.attenuation[2] != 0;
+                    });
+                if (material_uniforms.lighting[2] != 0 || attenuated) {
+                    LutUniforms luts{};
+                    FillLutUniforms(*layer.scene, material, luts);
                     Push(DrawSize + MaterialSize, LutSize, luts);
                 }
 
@@ -383,7 +388,8 @@ struct Renderer::Impl {
                 cmdbuf.bindIdxBuffer(DkIdxFormat_Uint16, buffer.indices.getGpuAddr());
                 for (const SubMesh& sub_mesh : shape.sub_meshes) {
                     DrawUniforms draw;
-                    FillDrawUniforms(*layer.scene, layer.pose, material, sub_mesh, aspect, draw);
+                    FillDrawUniforms(*layer.scene, layer.pose, material, shape, sub_mesh, aspect,
+                                     draw);
                     Push(0, DrawSize, draw);
                     cmdbuf.drawIndexed(DkPrimitive_Triangles, sub_mesh.index_count, 1,
                                        sub_mesh.first_index, 0, 0);
@@ -450,8 +456,8 @@ bool Renderer::HasScenes() const {
     return !impl->layers.empty();
 }
 
-void Renderer::Render(float frame) {
-    impl->Render(frame);
+void Renderer::Render(float frame, float spin) {
+    impl->Render(frame, spin);
 }
 
 void Renderer::Composite(float x, float y, float width, float height) {

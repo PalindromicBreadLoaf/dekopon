@@ -23,7 +23,7 @@ public:
     void SetScenes(std::shared_ptr<const std::vector<Scene>> scenes);
     bool HasScenes() const;
 
-    void Render(float frame);
+    void Render(float frame, float spin);
 
     void Composite(float x, float y, float width, float height);
 

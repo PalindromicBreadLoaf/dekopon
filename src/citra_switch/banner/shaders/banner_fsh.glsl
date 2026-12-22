@@ -9,6 +9,7 @@ layout (location = 1) in vec3 vNormal;
 layout (location = 2) in vec3 vPosition;
 layout (location = 3) in vec4 vUv01;
 layout (location = 4) in vec2 vUv2;
+layout (location = 5) in vec3 vTangent;
 
 layout (location = 0) out vec4 oColor;
 
@@ -17,7 +18,9 @@ layout (binding = 1) uniform sampler2D uTexture1;
 layout (binding = 2) uniform sampler2D uTexture2;
 
 struct Light {
-    vec4 direction;
+    vec4 position;
+    vec4 attenuation;
+    vec4 ambient;
     vec4 diffuse;
     vec4 specular0;
     vec4 specular1;
@@ -31,22 +34,23 @@ layout (std140, binding = 1) uniform MaterialData {
     ivec4 uCoords;
     vec4 uBorders[3];
     vec4 uBaseColor;       // emission and ambient terms
-    vec4 uDiffuse;
-    vec4 uSpecular0;
-    vec4 uSpecular1;
-    Light uLights[3];
+    ivec4 uBump;           // mode, texture unit, renormalise
+    Light uLights[4];
     ivec4 uLighting;       // light count, fresnel selector, LUT mask, unused
     ivec4 uLutInfo[6];     // input, absolute
     vec4 uLutScale[2];
 };
 
 layout (std140, binding = 2) uniform LutData {
-    vec4 uLuts[384];
+    vec4 uLuts[640];       // Six material tables and one attenuation table per light.
 };
 
 const int FlagLit = 1;
-const int FlagVertexLit = 2;
+const int FlagClampHighlight = 2;
 const int FlagOpaque = 4;
+const int FlagGeometry0 = 8;
+const int FlagGeometry1 = 16;
+const int FlagMultiply = 32;
 
 float Wrap(int mode, float value) {
     if (mode == 2) {
@@ -69,21 +73,30 @@ vec4 Sample(sampler2D tex, int unit, vec2 uv) {
     return texture(tex, vec2(Wrap(mode_u, uv.x), 1.0 - Wrap(mode_v, uv.y)));
 }
 
-float Lookup(int table, float value) {
-    ivec4 info = uLutInfo[table];
-    int index;
-    if (info.y != 0) {
-        index = int(clamp(abs(value), 0.0, 1.0) * 255.0);
-    } else {
-        index = int(clamp(value, -1.0, 1.0) * 127.0);
-        index = index < 0 ? index + 256 : index;
-    }
-    int entry = table * 256 + clamp(index, 0, 255);
-    return uLuts[entry >> 2][entry & 3] * uLutScale[table >> 2][table & 3];
+float Entry(int table, int index) {
+    int entry = table * 256 + index;
+    return uLuts[entry >> 2][entry & 3];
 }
 
-float LutInput(int table, vec3 normal, vec3 view, vec3 light) {
-    vec3 halfway = normalize(light + view);
+float LookupUnsigned(int table, float value) {
+    float position = clamp(value, 0.0, 1.0) * 256.0;
+    int index = min(int(position), 255);
+    return mix(Entry(table, index), Entry(table, min(index + 1, 255)),
+               min(position - float(index), 1.0));
+}
+
+float Lookup(int table, float value) {
+    float scale = uLutScale[table >> 2][table & 3];
+    if (uLutInfo[table].y != 0) {
+        return LookupUnsigned(table, value) * scale;
+    }
+    float position = clamp(value, -1.0, 1.0) * 128.0;
+    int index = clamp(int(floor(position)), -128, 127);
+    return mix(Entry(table, index & 255), Entry(table, min(index + 1, 127) & 255),
+               min(position - float(index), 1.0)) * scale;
+}
+
+float LutInput(int table, vec3 normal, vec3 view, vec3 light, vec3 halfway) {
     switch (uLutInfo[table].x) {
     case 0: return dot(normal, halfway);
     case 1: return dot(view, halfway);
@@ -93,51 +106,88 @@ float LutInput(int table, vec3 normal, vec3 view, vec3 light) {
     }
 }
 
-void Lighting(out vec4 primary, out vec4 secondary) {
+vec4 sPrimary, sLitPrimary, sLitSecondary, sTexture0, sTexture1, sTexture2;
+vec4 sBuffer, sConstant, sPrevious;
+
+vec3 SurfaceNormal() {
+    vec3 normal = normalize(vNormal);
+    if (uBump.x != 1) {
+        return normal;
+    }
+    vec3 tint = uBump.y == 0 ? sTexture0.rgb : uBump.y == 1 ? sTexture1.rgb : sTexture2.rgb;
+    vec3 bump = tint * 2.0 - 1.0;
+    if (uBump.z != 0) {
+        bump.z = sqrt(max(1.0 - dot(bump.xy, bump.xy), 0.0));
+    }
+    vec3 tangent = normalize(vTangent - normal * dot(vTangent, normal));
+    return tangent * bump.x + cross(normal, tangent) * bump.y + normal * bump.z;
+}
+
+void Lighting() {
     int flags = uMisc.w;
-    secondary = vec4(0.0);
-    if ((flags & (FlagLit | FlagVertexLit)) == 0) {
-        primary = vec4(0.0, 0.0, 0.0, 1.0);
+    sLitPrimary = vec4(0.0);
+    sLitSecondary = vec4(0.0);
+    if ((flags & FlagLit) == 0) {
         return;
     }
 
-    vec3 normal = normalize(vNormal);
+    vec3 normal = SurfaceNormal();
     vec3 view = normalize(-vPosition);
     int mask = uLighting.z;
     vec3 diffuse = uBaseColor.rgb;
     vec3 specular = vec3(0.0);
     float fresnel = 1.0;
     for (int i = 0; i < uLighting.x; ++i) {
-        vec3 light = normalize(-uLights[i].direction.xyz);
+        vec3 light = uLights[i].position.xyz - vPosition * uLights[i].position.w;
+        float distance = length(light);
+        light /= max(distance, 1e-6);
+        vec3 halfway = light + view;
+        float half_square = dot(halfway, halfway);
+        halfway = normalize(halfway);
         float incidence = max(dot(normal, light), 0.0);
-        diffuse += uDiffuse.rgb * uLights[i].diffuse.rgb * incidence;
 
-        float d0 = (mask & 8) != 0 ? Lookup(3, LutInput(3, normal, view, light)) : 1.0;
-        float d1 = (mask & 16) != 0 ? Lookup(4, LutInput(4, normal, view, light)) : 1.0;
-        vec3 reflection = uSpecular1.rgb;
+        float attenuation = 1.0;
+        if (uLights[i].attenuation.z != 0.0) {
+            attenuation = LookupUnsigned(
+                6 + i, distance * uLights[i].attenuation.x + uLights[i].attenuation.y);
+        }
+        float geometry = half_square > 0.0 ? min(incidence / half_square, 1.0) : 0.0;
+
+        float d0 = (mask & 8) != 0 ? Lookup(3, LutInput(3, normal, view, light, halfway)) : 1.0;
+        float d1 = (mask & 16) != 0 ? Lookup(4, LutInput(4, normal, view, light, halfway)) : 1.0;
+        vec3 reflection = vec3(1.0);
         if ((mask & 1) != 0) {
-            reflection.r = Lookup(0, LutInput(0, normal, view, light));
-            reflection.g = (mask & 2) != 0 ? Lookup(1, LutInput(1, normal, view, light))
-                                           : reflection.r;
-            reflection.b = (mask & 4) != 0 ? Lookup(2, LutInput(2, normal, view, light))
-                                           : reflection.r;
+            reflection = vec3(Lookup(0, LutInput(0, normal, view, light, halfway)));
         }
-        vec3 lit = uSpecular0.rgb * uLights[i].specular0.rgb * d0 +
-                   reflection * uLights[i].specular1.rgb * d1;
-        specular += incidence > 0.0 ? lit : vec3(0.0);
+        if ((mask & 2) != 0) {
+            reflection.g = Lookup(1, LutInput(1, normal, view, light, halfway));
+        }
+        if ((mask & 4) != 0) {
+            reflection.b = Lookup(2, LutInput(2, normal, view, light, halfway));
+        }
         if ((mask & 32) != 0) {
-            fresnel = Lookup(5, LutInput(5, normal, view, light));
+            fresnel = Lookup(5, LutInput(5, normal, view, light, halfway));
         }
+
+        vec3 lit = uLights[i].specular0.rgb * d0 *
+                       ((flags & FlagGeometry0) != 0 ? geometry : 1.0) +
+                   uLights[i].specular1.rgb * reflection * d1 *
+                       ((flags & FlagGeometry1) != 0 ? geometry : 1.0);
+        if ((flags & FlagClampHighlight) != 0 && incidence == 0.0) {
+            lit = vec3(0.0);
+        }
+        diffuse += (uLights[i].diffuse.rgb * incidence + uLights[i].ambient.rgb) * attenuation;
+        specular += lit * attenuation;
     }
 
-    primary = vec4(clamp(diffuse, 0.0, 1.0), 1.0);
-    secondary = vec4(clamp(specular, 0.0, 1.0), 1.0);
+    sLitPrimary = vec4(clamp(diffuse, 0.0, 1.0), 1.0);
+    sLitSecondary = vec4(clamp(specular, 0.0, 1.0), 1.0);
     if ((mask & 32) != 0) {
         if ((uLighting.y & 1) != 0) {
-            primary.a = fresnel;
+            sLitPrimary.a = clamp(fresnel, 0.0, 1.0);
         }
         if ((uLighting.y & 2) != 0) {
-            secondary.a = fresnel;
+            sLitSecondary.a = clamp(fresnel, 0.0, 1.0);
         }
     }
 }
@@ -180,9 +230,6 @@ vec3 Combine(int op, vec3 a, vec3 b, vec3 c) {
     default: return a;
     }
 }
-
-vec4 sPrimary, sLitPrimary, sLitSecondary, sTexture0, sTexture1, sTexture2;
-vec4 sBuffer, sConstant, sPrevious;
 
 vec4 Source(int index) {
     switch (index) {
@@ -228,12 +275,12 @@ bool AlphaPasses(float alpha) {
 
 void main() {
     int flags = uMisc.w;
-    Lighting(sLitPrimary, sLitSecondary);
-    sPrimary = (flags & FlagVertexLit) != 0 ? sLitPrimary * vColor : vColor;
+    sPrimary = clamp(vColor, 0.0, 1.0);
     vec2 unit2 = uCoords.z == 2 ? vUv2 : vUv01.zw;
     sTexture0 = (uLighting.w & 1) != 0 ? Sample(uTexture0, 0, vUv01.xy) : vec4(0.0);
     sTexture1 = (uLighting.w & 2) != 0 ? Sample(uTexture1, 1, vUv01.zw) : vec4(0.0);
     sTexture2 = (uLighting.w & 4) != 0 ? Sample(uTexture2, 2, unit2) : vec4(0.0);
+    Lighting();
 
     vec4 previous = sPrimary;
     vec4 buffered = vec4(0.0);
@@ -271,4 +318,7 @@ void main() {
         discard;
     }
     oColor = (flags & FlagOpaque) != 0 ? vec4(previous.rgb, 1.0) : previous;
+    if ((flags & FlagMultiply) != 0) {
+        oColor.a = 1.0 - dot(previous.rgb, vec3(1.0 / 3.0));
+    }
 }

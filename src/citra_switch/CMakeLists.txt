@@ -27,6 +27,8 @@ add_executable(citra_switch
     banner/banner_renderer.h
     banner/banner_scene.cpp
     banner/banner_scene.h
+    banner/banner_spin.cpp
+    banner/banner_spin.h
     banner/banner_view.cpp
     banner/banner_view.h
     battery_state.cpp

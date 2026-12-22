@@ -16,6 +16,7 @@
 #include "citra_switch/banner/banner_audio.h"
 #include "citra_switch/banner/banner_loader.h"
 #include "citra_switch/banner/banner_renderer.h"
+#include "citra_switch/banner/banner_spin.h"
 
 namespace SwitchFrontend::Banner {
 
@@ -58,6 +59,8 @@ private:
     std::string loaded;
     Clock::time_point selected_at{};
     Clock::time_point loaded_at{};
+    Clock::time_point ticked_at{};
+    Spin spin;
 
     std::thread worker;
     std::atomic<bool> worker_done{false};

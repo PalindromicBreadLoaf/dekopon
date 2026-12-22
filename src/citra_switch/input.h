@@ -81,6 +81,9 @@ struct MotionState {
     float gyro_z{};
 };
 
+/// Reads the current controller's sensor only while the launcher runs.
+MotionState PollLauncherMotion();
+
 struct InputState {
     std::uint64_t buttons{};
     std::int32_t left_x{};

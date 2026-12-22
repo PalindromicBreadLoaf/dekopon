@@ -22,6 +22,8 @@ constexpr std::uint32_t TypeAttribute = 0x40000001;
 constexpr std::uint32_t TypeInterleaved = 0x40000002;
 constexpr std::uint32_t TypeFixedAttribute = 0x80000000;
 constexpr std::uint32_t TypeFragmentLight = 0x400000a2;
+constexpr std::uint32_t TypeHemisphereLight = 0x40000122;
+constexpr std::uint32_t TypeVertexLight = 0x40000222;
 constexpr std::uint32_t TypeAmbientLight = 0x40000422;
 constexpr std::uint32_t TypeImageTexture = 0x20000011;
 
@@ -222,16 +224,17 @@ struct TextureTable {
     }
 };
 
-void ParseLutRef(const File& file, std::size_t ref, const std::vector<std::size_t>& tables,
-                 Lut& lut) {
-    const std::size_t sampler_ref = file.Ptr(ref + 8);
-    if (sampler_ref == 0) {
-        return;
+float Float20(std::uint32_t raw) {
+    if ((raw & 0x7FFFF) == 0) {
+        return 0;
     }
-    lut.input = file.U32(ref);
-    static constexpr std::array<float, 8> scales{1, 2, 4, 8, 1, 1, 0.25f, 0.5f};
-    lut.scale = scales[file.U32(ref + 4) & 7];
+    const float mantissa = 1.0f + (raw & 0xFFF) / 4096.0f;
+    const float value = std::ldexp(mantissa, static_cast<int>((raw >> 12) & 0x7F) - 63);
+    return (raw & 0x80000) != 0 ? -value : value;
+}
 
+void ParseLutSampler(const File& file, std::size_t sampler_ref,
+                     const std::vector<std::size_t>& tables, Lut& lut) {
     const std::string table_name = file.String(sampler_ref + 4);
     const std::string sampler_name = file.String(sampler_ref + 8);
     for (const std::size_t table : tables) {
@@ -264,6 +267,18 @@ void ParseLutRef(const File& file, std::size_t ref, const std::vector<std::size_
             }
         }
     }
+}
+
+void ParseLutRef(const File& file, std::size_t ref, const std::vector<std::size_t>& tables,
+                 Lut& lut) {
+    const std::size_t sampler_ref = file.Ptr(ref + 8);
+    if (sampler_ref == 0) {
+        return;
+    }
+    lut.input = file.U32(ref);
+    static constexpr std::array<float, 8> scales{1, 2, 4, 8, 1, 1, 0.25f, 0.5f};
+    lut.scale = scales[file.U32(ref + 4) & 7];
+    ParseLutSampler(file, sampler_ref, tables, lut);
 }
 
 void ParseMaterial(const File& file, std::size_t at, const std::vector<std::size_t>& luts,
@@ -330,12 +345,18 @@ void ParseMaterial(const File& file, std::size_t at, const std::vector<std::size
         }
     }
 
+    out.light_set = file.U32(at + 0x298);
+
     const std::size_t shader = file.Ptr(at + 0x288);
     if (shader == 0) {
         return;
     }
     out.fragment_flags = file.U32(shader + 0x10);
+    out.light_layer = file.U32(shader + 0x14);
     out.fresnel_selector = file.U32(shader + 0x18);
+    out.bump_texture = file.U32(shader + 0x1C);
+    out.bump_mode = file.U32(shader + 0x20);
+    out.bump_renormalize = file.U32(shader + 0x24) != 0;
     if (const std::size_t refs = file.Ptr(shader + 0x28)) {
         for (std::size_t i = 0; i < NumLuts; ++i) {
             if (const std::size_t ref = file.Ptr(refs + i * 4)) {
@@ -416,6 +437,9 @@ void ReadAttribute(const File& file, std::size_t at, std::size_t stride, std::si
         case Normal:
             vertex.normal = {value[0], value[1], value[2]};
             break;
+        case Tangent:
+            vertex.tangent = {value[0], value[1], value[2]};
+            break;
         case Color:
             vertex.color = value;
             break;
@@ -462,6 +486,9 @@ void ApplyFixedAttribute(const File& file, std::size_t at, std::vector<Vertex>& 
 void ParseShape(const File& file, std::size_t at, Shape& out) {
     const Vec3 offset = file.V3(at + 0x20);
     const auto buffers = PointerList(file, at + 0x38);
+    const auto note_color = [&](std::size_t attribute) {
+        out.has_color = out.has_color || file.U32(attribute + 4) == Color;
+    };
     for (const std::size_t buffer : buffers) {
         const std::uint32_t type = file.U32(buffer);
         if (type == TypeAttribute || type == TypeInterleaved) {
@@ -471,6 +498,7 @@ void ParseShape(const File& file, std::size_t at, Shape& out) {
                 continue;
             }
             if (type == TypeAttribute) {
+                note_color(buffer);
                 ReadAttribute(file, buffer, 0, data, size, out.vertices, offset);
                 continue;
             }
@@ -479,6 +507,7 @@ void ParseShape(const File& file, std::size_t at, Shape& out) {
                 continue;
             }
             for (const std::size_t attribute : PointerList(file, buffer + 0x28)) {
+                note_color(attribute);
                 ReadAttribute(file, attribute, stride, data + file.U32(attribute + 0x30), size,
                               out.vertices, offset);
             }
@@ -486,6 +515,7 @@ void ParseShape(const File& file, std::size_t at, Shape& out) {
     }
     for (const std::size_t buffer : buffers) {
         if (file.U32(buffer) == TypeFixedAttribute) {
+            note_color(buffer);
             ApplyFixedAttribute(file, buffer, out.vertices);
         }
     }
@@ -551,7 +581,7 @@ void ParseShape(const File& file, std::size_t at, Shape& out) {
 
 void ParseModel(const File& file, std::size_t at, const std::vector<std::size_t>& luts,
                 TextureTable& textures, Scene& scene) {
-    scene.model_transform = file.Mtx(at + 0x84);
+    scene.model_transform = Compose(file.V3(at + 0x30), file.V3(at + 0x3C), file.V3(at + 0x48));
 
     for (const std::size_t material : Dictionary(file, at + 0xBC)) {
         scene.materials.emplace_back();
@@ -623,6 +653,7 @@ void ParseCurveGroup(const File& file, std::size_t at, Curve& curve) {
         if (segment == 0) {
             continue;
         }
+        const float start = file.F32(segment);
         const std::uint32_t format = file.U32(segment + 8);
         const std::uint32_t count = std::min<std::uint32_t>(file.U32(segment + 12), 0x4000);
         const std::uint32_t quantization = (format >> 5) & 7;
@@ -630,12 +661,11 @@ void ParseCurveGroup(const File& file, std::size_t at, Curve& curve) {
             curve.type = (format & 4) ? Curve::Type::Linear : Curve::Type::Step;
         }
         std::size_t pos = segment + 0x14;
-        float value_scale = 1, value_offset = 0, frame_scale = 1;
+        float value_scale = 1, value_offset = 0;
         if (quantization != 0 && quantization != 3 && quantization != 6) {
             value_scale = file.F32(pos);
             value_offset = file.F32(pos + 4);
-            frame_scale = file.F32(pos + 8);
-            pos += 12;
+            pos += 8;
         }
         const auto signed12 = [](std::uint32_t v) { return static_cast<int>(v << 20) >> 20; };
         for (std::uint32_t i = 0; i < count; ++i) {
@@ -691,7 +721,7 @@ void ParseCurveGroup(const File& file, std::size_t at, Curve& curve) {
                 break;
             }
             }
-            key.frame *= frame_scale;
+            key.frame += start;
             key.value = key.value * value_scale + value_offset;
             curve.keys.push_back(key);
         }
@@ -812,23 +842,59 @@ void ParseAnimation(const File& file, std::size_t table, TextureTable& textures,
     }
 }
 
-void ParseLight(const File& file, std::size_t at, Scene& scene) {
-    const std::uint32_t type = file.U32(at);
+void ParseLight(const File& file, std::size_t at, const std::vector<std::size_t>& luts,
+                Scene& scene) {
     if (file.U32(at + 0xB4) == 0) {
         return;
     }
-    if (type == TypeFragmentLight) {
-        Light light;
+    Light light;
+    light.name = file.String(at + 0xC);
+    light.position = file.V3(at + 0x48);
+    switch (file.U32(at)) {
+    case TypeFragmentLight:
+        light.type = Light::Type::Fragment;
+        light.point = file.U32(at + 0xB8) != 0;
         light.ambient = file.Rgba(at + 0xFC);
         light.diffuse = file.Rgba(at + 0x100);
         light.specular0 = file.Rgba(at + 0x104);
         light.specular1 = file.Rgba(at + 0x108);
         light.direction = file.V3(at + 0x10C);
-        scene.lights.push_back(light);
-    } else if (type == TypeAmbientLight) {
-        const Vec4 color = file.Rgba(at + 0xC8);
-        for (int i = 0; i < 3; ++i) {
-            scene.global_ambient[i] += color[i];
+        if (const std::size_t sampler = file.Ptr(at + 0x118)) {
+            ParseLutSampler(file, sampler, luts, light.attenuation);
+            light.attenuation_scale = Float20(file.U32(at + 0x128));
+            light.attenuation_bias = Float20(file.U32(at + 0x12C));
+        }
+        break;
+    case TypeVertexLight:
+        light.type = Light::Type::Vertex;
+        light.point = file.U32(at + 0xB8) != 0;
+        light.ambient = file.V4(at + 0xBC);
+        light.diffuse = file.V4(at + 0xCC);
+        light.direction = file.V3(at + 0xDC);
+        break;
+    case TypeHemisphereLight:
+        light.type = Light::Type::Hemisphere;
+        light.ambient = file.V4(at + 0xB8);
+        light.diffuse = file.V4(at + 0xC8);
+        light.direction = file.V3(at + 0xD8);
+        light.lerp = file.F32(at + 0xE4);
+        break;
+    case TypeAmbientLight:
+        light.type = Light::Type::Ambient;
+        light.ambient = file.Rgba(at + 0xC8);
+        break;
+    default:
+        return;
+    }
+    scene.lights.push_back(std::move(light));
+}
+
+void ParseLightSets(const File& file, std::size_t scene_object, Scene& scene) {
+    for (const std::size_t set : PointerList(file, scene_object + 0x20)) {
+        LightSet& out = scene.light_sets.emplace_back();
+        out.index = file.U32(set);
+        for (const std::size_t light : PointerList(file, set + 4)) {
+            out.lights.push_back(file.String(light + 4));
         }
     }
 }
@@ -861,7 +927,7 @@ bool ParseCgfx(std::span<const std::uint8_t> cgfx, Scene& scene) {
     if (!IsCgfx(cgfx)) {
         return false;
     }
-    enum { Models, Textures, Luts, Lights = 6, SkeletalAnims = 9, MaterialAnims };
+    enum { Models, Textures, Luts, Lights = 6, Scenes = 8, SkeletalAnims, MaterialAnims };
     const auto table = [](int index) { return std::size_t{0x1C} + index * 8; };
 
     TextureTable textures{scene, file, {}};
@@ -872,14 +938,19 @@ bool ParseCgfx(std::span<const std::uint8_t> cgfx, Scene& scene) {
     if (models.empty() || models.front() == 0) {
         return false;
     }
-    ParseModel(file, models.front(), Dictionary(file, table(Luts)), textures, scene);
+    const std::vector<std::size_t> luts = Dictionary(file, table(Luts));
+    ParseModel(file, models.front(), luts, textures, scene);
     ParseAnimation(file, table(SkeletalAnims), textures, scene.skeletal);
     ParseAnimation(file, table(MaterialAnims), textures, scene.material);
 
     for (const std::size_t light : Dictionary(file, table(Lights))) {
-        if (light != 0 && scene.lights.size() < 8) {
-            ParseLight(file, light, scene);
+        if (light != 0) {
+            ParseLight(file, light, luts, scene);
         }
+    }
+    const std::vector<std::size_t> environments = Dictionary(file, table(Scenes));
+    if (!environments.empty() && environments.front() != 0) {
+        ParseLightSets(file, environments.front(), scene);
     }
     return !scene.meshes.empty();
 }

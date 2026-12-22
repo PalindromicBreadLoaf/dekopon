@@ -68,6 +68,7 @@ constexpr std::size_t kJoyRightSensor = 5;
 std::array<HidSixAxisSensorHandle, 6> six_axis_handles{};
 bool seven_six_axis_initialized{};
 bool seven_six_axis_started{};
+PadState launcher_pad{};
 
 void StartSixAxis() {
     hidGetSixAxisSensorHandles(&six_axis_handles[kHandheldSensor], 1, HidNpadIdType_Handheld,
@@ -451,6 +452,15 @@ void RunGame(PadState& pad, const std::string& rom) {
 
 } // namespace
 
+namespace SwitchFrontend {
+
+MotionState PollLauncherMotion() {
+    padUpdate(&launcher_pad);
+    return PollMotion(launcher_pad);
+}
+
+} // namespace SwitchFrontend
+
 int main(int argc, char* argv[]) {
     SwitchFrontend::SetUpdaterExecutablePath(argc > 0 && argv[0] != nullptr ? argv[0] : "");
     const bool have_socket = R_SUCCEEDED(socketInitializeDefault());
@@ -517,7 +527,10 @@ int main(int argc, char* argv[]) {
         } else if (auto bench_rom = SwitchFrontend::Bench::TakePending()) {
             rom = std::move(*bench_rom);
         } else {
+            padInitializeDefault(&launcher_pad);
+            StartSixAxis();
             std::optional<std::string> choice = SwitchFrontend::RunShell();
+            StopSixAxis();
             if (!choice) {
                 break;
             }
