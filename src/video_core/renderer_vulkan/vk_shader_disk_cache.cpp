@@ -173,7 +173,7 @@ std::optional<std::pair<u64, Shader* const>> ShaderDiskCache::UseFragmentShader(
         parent.shader_workers.QueueWork([fs_config, user, this, &shader, fs_config_hash]() {
             std::vector<u32> spirv;
             const bool use_spirv = parent.profile.vk_use_spirv_generator;
-            if (use_spirv && !fs_config.UsesSpirvIncompatibleConfig()) {
+            if (use_spirv && !fs_config.UsesSpirvIncompatibleConfig(parent.profile)) {
                 spirv = SPIRV::GenerateFragmentShader(fs_config, parent.profile);
                 shader.module = CompileSPV(spirv, parent.instance.GetDevice());
             } else {
@@ -1131,7 +1131,7 @@ bool ShaderDiskCache::InitFSCache(const std::atomic_bool& stop_loading,
 
         std::vector<u32> spirv;
         if (parent.profile.vk_use_spirv_generator &&
-            !entry->fs_config.UsesSpirvIncompatibleConfig()) {
+            !entry->fs_config.UsesSpirvIncompatibleConfig(parent.profile)) {
             // Use SPIRV generator directly
 
             spirv = SPIRV::GenerateFragmentShader(entry->fs_config, parent.profile);

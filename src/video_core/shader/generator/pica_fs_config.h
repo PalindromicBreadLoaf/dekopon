@@ -388,6 +388,10 @@ union UserConfig {
 };
 static_assert(std::has_unique_object_representations_v<UserConfig>);
 
+[[nodiscard]] bool IsPassThroughTevStage(const Pica::TexturingRegs::TevStageConfig& stage);
+
+[[nodiscard]] bool IsPassThroughTevAlpha(const Pica::TexturingRegs::TevStageConfig& stage);
+
 struct FSConfig {
     explicit FSConfig(const Pica::RegsInternal& regs, bool normalize = true);
 
@@ -401,9 +405,14 @@ struct FSConfig {
         return (stage_index < 4) && ((texture.combiner_buffer_input >> 4) & (1 << stage_index));
     }
 
-    [[nodiscard]] bool UsesSpirvIncompatibleConfig() const {
+    [[nodiscard]] bool CanHoistAlphaTest() const;
+
+    [[nodiscard]] bool UsesSpirvIncompatibleConfig(const Profile& profile) const {
         const auto texture0_type = texture.texture0_type.Value();
         return texture0_type == Pica::TexturingRegs::TextureConfig::ShadowCube ||
+               // Without Vulkan bindings the shadow texture is a storage image.
+               (!profile.is_vulkan &&
+                texture0_type == Pica::TexturingRegs::TextureConfig::Shadow2D) ||
                framebuffer.shadow_rendering.Value() ||
                // Min/max blend emulation is only implemented in the GLSL generator.
                framebuffer.requested_rgb_blend.RequiresMinMaxEmulation() ||

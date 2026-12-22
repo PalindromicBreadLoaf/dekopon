@@ -26,7 +26,6 @@ private:
     /// Writes the code to emulate fragment lighting
     void WriteLighting();
     void WriteTextureSamples();
-    bool CanHoistAlphaTest() const;
     void WriteEarlyAlphaTest();
 
     /// Writes the code to emulate fog

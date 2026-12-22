@@ -25,25 +25,6 @@ enum class Semantic : u32 {
     View,
 };
 
-static bool IsPassThroughTevStage(const Pica::TexturingRegs::TevStageConfig& stage) {
-    using TevStageConfig = Pica::TexturingRegs::TevStageConfig;
-    return (stage.color_op == TevStageConfig::Operation::Replace &&
-            stage.alpha_op == TevStageConfig::Operation::Replace &&
-            stage.color_source1 == TevStageConfig::Source::Previous &&
-            stage.alpha_source1 == TevStageConfig::Source::Previous &&
-            stage.color_modifier1 == TevStageConfig::ColorModifier::SourceColor &&
-            stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
-            stage.GetColorMultiplier() == 1 && stage.GetAlphaMultiplier() == 1);
-}
-
-static bool IsPassThroughTevAlpha(const Pica::TexturingRegs::TevStageConfig& stage) {
-    using TevStageConfig = Pica::TexturingRegs::TevStageConfig;
-    return stage.alpha_op == TevStageConfig::Operation::Replace &&
-           stage.alpha_source1 == TevStageConfig::Source::Previous &&
-           stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
-           stage.GetAlphaMultiplier() == 1;
-}
-
 /// Scale of a lighting LUT (0 to 6 for d0, d1, sp, fr, rr, rg, rb), from the uniforms
 static std::string LutScale(u32 lut) {
     return fmt::format("lighting_lut_scale[{}].{}", lut / 4, "xyzw"[lut % 4]);
@@ -162,7 +143,7 @@ vec4 secondary_fragment_color = vec4(0.0);
     WriteDepth();
 
     WriteTextureSamples();
-    const bool early_alpha_test = CanHoistAlphaTest();
+    const bool early_alpha_test = config.CanHoistAlphaTest();
     if (early_alpha_test) {
         WriteEarlyAlphaTest();
     }
@@ -282,47 +263,6 @@ void FragmentModule::WriteTextureSamples() {
             out += fmt::format("vec4 texcolor{0} = sampleTexUnit{0}();\n", unit);
         }
     }
-}
-
-// Fragments that fail the alpha test can skip the lighting maths when the TEV alpha chain reads
-// nothing lighting or a colour channel could have produced.
-bool FragmentModule::CanHoistAlphaTest() const {
-    using Source = Pica::TexturingRegs::TevStageConfig::Source;
-    using AlphaModifier = Pica::TexturingRegs::TevStageConfig::AlphaModifier;
-    using Operation = Pica::TexturingRegs::TevStageConfig::Operation;
-    if (!config.lighting.enable ||
-        config.framebuffer.alpha_test_func == FramebufferRegs::CompareFunc::Always) {
-        return false;
-    }
-    for (u32 index = 0; index < config.texture.tev_stages.size(); ++index) {
-        const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
-        if (IsPassThroughTevStage(stage)) {
-            continue;
-        }
-        if (stage.color_op == Operation::Dot3_RGBA) {
-            return false;
-        }
-        const std::array<std::pair<Source, AlphaModifier>, 3> inputs{{
-            {stage.alpha_source1, stage.alpha_modifier1},
-            {stage.alpha_source2, stage.alpha_modifier2},
-            {stage.alpha_source3, stage.alpha_modifier3},
-        }};
-        for (auto [source, modifier] : inputs) {
-            if (index == 0 && source == Source::Previous) {
-                source = stage.alpha_source3;
-            }
-            if (source == Source::PrimaryFragmentColor ||
-                source == Source::SecondaryFragmentColor) {
-                return false;
-            }
-            const bool reads_alpha = modifier == AlphaModifier::SourceAlpha ||
-                                     modifier == AlphaModifier::OneMinusSourceAlpha;
-            if (!reads_alpha && (source == Source::Previous || source == Source::PreviousBuffer)) {
-                return false;
-            }
-        }
-    }
-    return true;
 }
 
 void FragmentModule::WriteEarlyAlphaTest() {

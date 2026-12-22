@@ -20,7 +20,10 @@ constexpr u32 SPIRV_VERSION_1_3 = 0x00010300;
 FragmentModule::FragmentModule(const FSConfig& config_, const Profile& profile_)
     : Sirit::Module{SPIRV_VERSION_1_3}, config{config_}, profile{profile_},
       use_fragment_shader_barycentric{profile.has_fragment_shader_barycentric &&
-                                      config.lighting.enable} {
+                                      config.lighting.enable},
+      writes_depth{!profile.depth_from_viewport ||
+                   config.framebuffer.depthmap_enable ==
+                       RasterizerRegs::DepthBuffering::WBuffering} {
     config.ApplyProfile(profile_);
     DefineArithmeticTypes();
     DefineUniformStructs();
@@ -51,6 +54,11 @@ void FragmentModule::Generate() {
     WriteDepth();
     WriteScissor();
 
+    const bool early_alpha_test = config.CanHoistAlphaTest();
+    if (early_alpha_test) {
+        WriteEarlyAlphaTest();
+    }
+
     // Write shader bytecode to emulate all enabled PICA lights
     WriteLighting();
 
@@ -63,7 +71,9 @@ void FragmentModule::Generate() {
         WriteTevStage(index);
     }
 
-    WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+    if (!early_alpha_test) {
+        WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+    }
 
     // Emulate the fog
     switch (config.texture.fog_mode) {
@@ -121,7 +131,9 @@ void FragmentModule::WriteDepth() {
             OpLoad(f32_id, OpAccessChain(input_pointer_id, gl_frag_coord_id, ConstU32(3u)))};
         depth = OpFDiv(f32_id, depth, gl_frag_coord_w);
     }
-    OpStore(gl_frag_depth_id, depth);
+    if (writes_depth) {
+        OpStore(gl_frag_depth_id, depth);
+    }
 }
 
 void FragmentModule::WriteScissor() {
@@ -228,8 +240,7 @@ void FragmentModule::WriteLighting() {
 
     // Compute fragment normals and tangents
     const auto perturbation = [&]() -> Id {
-        const Id texel{
-            OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[lighting.bump_selector])};
+        const Id texel{SampleTexUnit(lighting.bump_selector)};
         const Id texel_rgb{OpVectorShuffle(vec_ids.Get(3), texel, texel, 0, 1, 2)};
         const Id rgb_mul_two{OpVectorTimesScalar(vec_ids.Get(3), texel_rgb, ConstF32(2.f))};
         return OpFSub(vec_ids.Get(3), rgb_mul_two, ConstF32(1.f, 1.f, 1.f));
@@ -327,7 +338,7 @@ void FragmentModule::WriteLighting() {
 
     Id shadow{ConstF32(1.f, 1.f, 1.f, 1.f)};
     if (lighting.enable_shadow) {
-        shadow = OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[lighting.shadow_selector]);
+        shadow = SampleTexUnit(lighting.shadow_selector);
         if (lighting.shadow_invert) {
             shadow = OpFSub(vec_ids.Get(4), ConstF32(1.f, 1.f, 1.f, 1.f), shadow);
         }
@@ -666,53 +677,73 @@ void FragmentModule::WriteLighting() {
     secondary_fragment_color = OpFClamp(vec_ids.Get(4), specular_sum, zero_vec, one_vec);
 }
 
+Id FragmentModule::SampleTexUnit(u32 texture_unit) {
+    Id& sample = tex_unit_samples[texture_unit];
+    if (!Sirit::ValidId(sample)) {
+        sample = OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[texture_unit]);
+    }
+    return sample;
+}
+
+Id FragmentModule::WriteTevAlpha(s32 index) {
+    const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
+    alpha_results_1 = AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
+    alpha_results_2 = AppendAlphaModifier(stage.alpha_modifier2, stage.alpha_source2, index);
+    alpha_results_3 = AppendAlphaModifier(stage.alpha_modifier3, stage.alpha_source3, index);
+    return ScaleTevOutput(Byteround(AppendAlphaCombiner(stage.alpha_op)), index, true);
+}
+
+Id FragmentModule::ScaleTevOutput(Id output, s32 index, bool is_alpha) {
+    const Id scale{GetShaderDataMember(f32_id, ConstS32(31), ConstS32(index / 2),
+                                       ConstS32((index % 2) * 2 + (is_alpha ? 1 : 0)))};
+    if (is_alpha) {
+        return OpFClamp(f32_id, OpFMul(f32_id, output, scale), ConstF32(0.f), ConstF32(1.f));
+    }
+    return OpFClamp(vec_ids.Get(3), OpVectorTimesScalar(vec_ids.Get(3), output, scale),
+                    ConstF32(0.f, 0.f, 0.f), ConstF32(1.f, 1.f, 1.f));
+}
+
+void FragmentModule::WriteEarlyAlphaTest() {
+    combiner_buffer = ConstF32(0.f, 0.f, 0.f, 0.f);
+    next_combiner_buffer = GetShaderDataMember(vec_ids.Get(4), ConstS32(26));
+    combiner_output = ConstF32(0.f, 0.f, 0.f, 0.f);
+    for (u32 index = 0; index < config.texture.tev_stages.size(); ++index) {
+        if (!IsPassThroughTevAlpha(config.texture.tev_stages[index])) {
+            combiner_output =
+                OpCompositeInsert(vec_ids.Get(4), WriteTevAlpha(index), combiner_output, 3);
+        }
+        combiner_buffer = next_combiner_buffer;
+        if (config.TevStageUpdatesCombinerBufferAlpha(index)) {
+            next_combiner_buffer =
+                OpVectorShuffle(vec_ids.Get(4), next_combiner_buffer, combiner_output, 0, 1, 2, 7);
+        }
+    }
+    WriteAlphaTestCondition(config.framebuffer.alpha_test_func);
+}
+
 void FragmentModule::WriteTevStage(s32 index) {
     const TexturingRegs::TevStageConfig stage = config.texture.tev_stages[index];
 
-    // Detects if a TEV stage is configured to be skipped (to avoid generating unnecessary code)
-    const auto is_passthrough_tev_stage = [](const TevStageConfig& stage) {
-        return (stage.color_op == TevStageConfig::Operation::Replace &&
-                stage.alpha_op == TevStageConfig::Operation::Replace &&
-                stage.color_source1 == TevStageConfig::Source::Previous &&
-                stage.alpha_source1 == TevStageConfig::Source::Previous &&
-                stage.color_modifier1 == TevStageConfig::ColorModifier::SourceColor &&
-                stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
-                stage.GetColorMultiplier() == 1 && stage.GetAlphaMultiplier() == 1);
-    };
-
-    if (!is_passthrough_tev_stage(stage)) {
+    // Skipped stages don't generate any code
+    if (!IsPassThroughTevStage(stage)) {
         color_results_1 = AppendColorModifier(stage.color_modifier1, stage.color_source1, index);
         color_results_2 = AppendColorModifier(stage.color_modifier2, stage.color_source2, index);
         color_results_3 = AppendColorModifier(stage.color_modifier3, stage.color_source3, index);
 
         // Round the output of each TEV stage to maintain the PICA's 8 bits of precision
-        Id color_output{Byteround(AppendColorCombiner(stage.color_op), 3)};
+        const Id color_output{Byteround(AppendColorCombiner(stage.color_op), 3)};
         Id alpha_output{};
-
         if (stage.color_op == TevStageConfig::Operation::Dot3_RGBA) {
             // result of Dot3_RGBA operation is also placed to the alpha component
-            alpha_output = OpCompositeExtract(f32_id, color_output, 0);
+            alpha_output =
+                ScaleTevOutput(OpCompositeExtract(f32_id, color_output, 0), index, true);
+        } else if (IsPassThroughTevAlpha(stage)) {
+            alpha_output = OpCompositeExtract(f32_id, combiner_output, 3);
         } else {
-            alpha_results_1 =
-                AppendAlphaModifier(stage.alpha_modifier1, stage.alpha_source1, index);
-            alpha_results_2 =
-                AppendAlphaModifier(stage.alpha_modifier2, stage.alpha_source2, index);
-            alpha_results_3 =
-                AppendAlphaModifier(stage.alpha_modifier3, stage.alpha_source3, index);
-
-            alpha_output = Byteround(AppendAlphaCombiner(stage.alpha_op));
+            alpha_output = WriteTevAlpha(index);
         }
-
-        const Id color_scale{GetShaderDataMember(f32_id, ConstS32(31), ConstS32(index / 2),
-                                                 ConstS32((index % 2) * 2))};
-        const Id alpha_scale{GetShaderDataMember(f32_id, ConstS32(31), ConstS32(index / 2),
-                                                 ConstS32((index % 2) * 2 + 1))};
-        color_output = OpVectorTimesScalar(vec_ids.Get(3), color_output, color_scale);
-        color_output = OpFClamp(vec_ids.Get(3), color_output, ConstF32(0.f, 0.f, 0.f),
-                                ConstF32(1.f, 1.f, 1.f));
-        alpha_output = OpFMul(f32_id, alpha_output, alpha_scale);
-        alpha_output = OpFClamp(f32_id, alpha_output, ConstF32(0.f), ConstF32(1.f));
-        combiner_output = OpCompositeConstruct(vec_ids.Get(4), color_output, alpha_output);
+        combiner_output = OpCompositeConstruct(
+            vec_ids.Get(4), ScaleTevOutput(color_output, index, false), alpha_output);
     }
 
     combiner_buffer = next_combiner_buffer;
@@ -1008,6 +1039,11 @@ void FragmentModule::DefineTexSampler(u32 texture_unit) {
     // (See OpenGL 4.6 spec, 8.14.1 - Scale Factor and Level-of-Detail)
     const auto sample_lod = [&](Id tex_id) {
         const Id sampled_image{OpLoad(TypeSampledImage(image2d_id), tex_id)};
+        const Id lod_bias{GetShaderDataMember(f32_id, ConstS32(27), ConstU32(texture_unit))};
+        if (profile.implicit_tex_lod) {
+            return OpImageSampleImplicitLod(vec_ids.Get(4), sampled_image, texcoord,
+                                            spv::ImageOperandsMask::Bias, lod_bias);
+        }
         const Id tex_image{OpImage(image2d_id, sampled_image)};
         const Id tex_size{OpImageQuerySizeLod(ivec_ids.Get(2), tex_image, ConstS32(0))};
         const Id coord{OpFMul(vec_ids.Get(2), texcoord, OpConvertSToF(vec_ids.Get(2), tex_size))};
@@ -1017,7 +1053,6 @@ void FragmentModule::DefineTexSampler(u32 texture_unit) {
         const Id dx_dy_max{
             OpFMax(f32_id, OpCompositeExtract(f32_id, d, 0), OpCompositeExtract(f32_id, d, 1))};
         const Id lod{OpLog2(f32_id, dx_dy_max)};
-        const Id lod_bias{GetShaderDataMember(f32_id, ConstS32(27), ConstU32(texture_unit))};
         const Id biased_lod{OpFAdd(f32_id, lod, lod_bias)};
         return OpImageSampleExplicitLod(vec_ids.Get(4), sampled_image, texcoord,
                                         spv::ImageOperandsMask::Lod, biased_lod);
@@ -1164,7 +1199,8 @@ Id FragmentModule::ProcTexSampler() {
         const Id lod_f{OpFract(f32_id, lod)};
         const Id color1{SampleProcTexColor(lut_coord, lod_i)};
         const Id color2{SampleProcTexColor(lut_coord, OpIAdd(i32_id, lod_i, ConstS32(1)))};
-        final_color = OpFMix(f32_id, color1, color2, lod_f);
+        final_color = OpFMix(vec_ids.Get(4), color1, color2,
+                             OpCompositeConstruct(vec_ids.Get(4), lod_f, lod_f, lod_f, lod_f));
         break;
     }
     }
@@ -1335,13 +1371,13 @@ Id FragmentModule::GetSource(TevStageConfig::Source source, s32 index) {
     case Source::SecondaryFragmentColor:
         return secondary_fragment_color;
     case Source::Texture0:
-        return OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[0]);
+        return SampleTexUnit(0);
     case Source::Texture1:
-        return OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[1]);
+        return SampleTexUnit(1);
     case Source::Texture2:
-        return OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[2]);
+        return SampleTexUnit(2);
     case Source::Texture3:
-        return OpFunctionCall(vec_ids.Get(4), sample_tex_unit_func[3]);
+        return SampleTexUnit(3);
     case Source::PreviousBuffer:
         return combiner_buffer;
     case Source::Constant:
@@ -1550,15 +1586,20 @@ void FragmentModule::DefineEntryPoint() {
 
     boost::container::small_vector<Id, 11> interface_ids{
         primary_color_id, texcoord_id[0], texcoord_id[1], texcoord_id[2],   texcoord0_w_id,
-        normquat_id,      view_id,        color_id,       gl_frag_coord_id, gl_frag_depth_id,
+        normquat_id,      view_id,        color_id,       gl_frag_coord_id,
     };
+    if (writes_depth) {
+        interface_ids.push_back(gl_frag_depth_id);
+    }
     if (use_fragment_shader_barycentric) {
         interface_ids.push_back(gl_bary_coord_id);
     }
 
     AddEntryPoint(spv::ExecutionModel::Fragment, main_func, "main", interface_ids);
     AddExecutionMode(main_func, spv::ExecutionMode::OriginUpperLeft);
-    AddExecutionMode(main_func, spv::ExecutionMode::DepthReplacing);
+    if (writes_depth) {
+        AddExecutionMode(main_func, spv::ExecutionMode::DepthReplacing);
+    }
 }
 
 void FragmentModule::DefineUniformStructs() {
@@ -1641,15 +1682,18 @@ void FragmentModule::DefineInterface() {
     } else if (texture_type == TextureType::Shadow2D) {
         tex0_type = image2d_u32_id;
     }
-    tex0_id = DefineUniformConst(TypeSampledImage(tex0_type), 1, 0);
-    tex1_id = DefineUniformConst(TypeSampledImage(image2d_id), 1, 1);
-    tex2_id = DefineUniformConst(TypeSampledImage(image2d_id), 1, 2);
+    const u32 texture_set = profile.is_vulkan ? 1 : 0;
+    tex0_id = DefineUniformConst(TypeSampledImage(tex0_type), texture_set, 0);
+    tex1_id = DefineUniformConst(TypeSampledImage(image2d_id), texture_set, 1);
+    tex2_id = DefineUniformConst(TypeSampledImage(image2d_id), texture_set, 2);
 
     // Define built-ins
     gl_frag_coord_id = DefineVar(vec_ids.Get(4), spv::StorageClass::Input);
-    gl_frag_depth_id = DefineVar(f32_id, spv::StorageClass::Output);
     Decorate(gl_frag_coord_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragCoord);
-    Decorate(gl_frag_depth_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragDepth);
+    if (writes_depth) {
+        gl_frag_depth_id = DefineVar(f32_id, spv::StorageClass::Output);
+        Decorate(gl_frag_depth_id, spv::Decoration::BuiltIn, spv::BuiltIn::FragDepth);
+    }
     if (use_fragment_shader_barycentric) {
         gl_bary_coord_id = DefineVar(vec_ids.Get(3), spv::StorageClass::Input);
         Decorate(gl_bary_coord_id, spv::Decoration::BuiltIn, spv::BuiltIn::BaryCoordKHR);

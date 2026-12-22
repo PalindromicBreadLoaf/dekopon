@@ -538,6 +538,55 @@ FSConfig::FSConfig(const Pica::RegsInternal& regs, bool normalize)
     }
 }
 
+bool IsPassThroughTevStage(const TevStageConfig& stage) {
+    return IsPassThroughTevStage(stage, true);
+}
+
+bool IsPassThroughTevAlpha(const TevStageConfig& stage) {
+    return stage.alpha_op == TevOperation::Replace && stage.alpha_source1 == TevSource::Previous &&
+           stage.alpha_modifier1 == TevStageConfig::AlphaModifier::SourceAlpha &&
+           stage.GetAlphaMultiplier() == 1;
+}
+
+bool FSConfig::CanHoistAlphaTest() const {
+    using Source = TevStageConfig::Source;
+    using AlphaModifier = TevStageConfig::AlphaModifier;
+    using Operation = TevStageConfig::Operation;
+    if (!lighting.enable ||
+        framebuffer.alpha_test_func == Pica::FramebufferRegs::CompareFunc::Always) {
+        return false;
+    }
+    for (u32 index = 0; index < texture.tev_stages.size(); ++index) {
+        const TevStageConfig stage = texture.tev_stages[index];
+        if (IsPassThroughTevStage(stage)) {
+            continue;
+        }
+        if (stage.color_op == Operation::Dot3_RGBA) {
+            return false;
+        }
+        const std::array<std::pair<Source, AlphaModifier>, 3> inputs{{
+            {stage.alpha_source1, stage.alpha_modifier1},
+            {stage.alpha_source2, stage.alpha_modifier2},
+            {stage.alpha_source3, stage.alpha_modifier3},
+        }};
+        for (auto [source, modifier] : inputs) {
+            if (index == 0 && source == Source::Previous) {
+                source = stage.alpha_source3;
+            }
+            if (source == Source::PrimaryFragmentColor ||
+                source == Source::SecondaryFragmentColor) {
+                return false;
+            }
+            const bool reads_alpha = modifier == AlphaModifier::SourceAlpha ||
+                                     modifier == AlphaModifier::OneMinusSourceAlpha;
+            if (!reads_alpha && (source == Source::Previous || source == Source::PreviousBuffer)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 void FSConfig::Canonicalize(const Profile& profile) {
     ApplyProfile(profile);
 

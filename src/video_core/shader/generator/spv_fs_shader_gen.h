@@ -61,6 +61,17 @@ private:
     /// Writes the code to emulate the specified TEV stage
     void WriteTevStage(s32 index);
 
+    /// Returns the scaled alpha output of the specified TEV stage
+    [[nodiscard]] Id WriteTevAlpha(s32 index);
+
+    /// Applies the multiplier of the specified TEV stage to its color or alpha output
+    [[nodiscard]] Id ScaleTevOutput(Id output, s32 index, bool is_alpha);
+
+    /// Runs only the TEV alpha chain
+    void WriteEarlyAlphaTest();
+
+    [[nodiscard]] Id SampleTexUnit(u32 texture_unit);
+
     /// Defines the basic texture sampling functions for a unit
     void DefineTexSampler(u32 texture_unit);
 
@@ -224,6 +235,7 @@ private:
     const Profile& profile;
 
     bool use_fragment_shader_barycentric{};
+    bool writes_depth{};
 
     Id void_id{};
     Id bool_id{};
@@ -281,6 +293,7 @@ private:
     Id alpha_results_3{};
 
     Id sample_tex_unit_func[NUM_TEX_UNITS]{};
+    Id tex_unit_samples[NUM_TEX_UNITS]{};
     Id noise1d_table{};
     Id noise2d_table{};
     Id lut_offsets{};
