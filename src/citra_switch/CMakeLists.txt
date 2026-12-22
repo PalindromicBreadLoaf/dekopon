@@ -59,6 +59,8 @@ add_executable(citra_switch
     layout_editor.h
     menu_data.cpp
     menu_data.h
+    module_check.cpp
+    module_check.h
     overlay_menu.cpp
     overlay_menu.h
     save_manager.cpp
@@ -101,7 +103,7 @@ else()
         horizon_exception_entry.h
         usb_storage.cpp
         usb_storage.h)
-    target_link_libraries(citra_switch PRIVATE usbhsfs)
+    target_link_libraries(citra_switch PRIVATE usbhsfs uamrt_dnro)
 endif()
 
 if (ENABLE_LSFG_VK)

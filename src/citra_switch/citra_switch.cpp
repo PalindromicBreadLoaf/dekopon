@@ -18,6 +18,7 @@
 #include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
 #include "citra_switch/layout_editor.h"
+#include "citra_switch/module_check.h"
 #include "citra_switch/overlay_menu.h"
 #include "citra_switch/shell/shell.h"
 #include "citra_switch/usb_storage.h"
@@ -507,6 +508,11 @@ int main(int argc, char* argv[]) {
             "Applet mode: JIT unavailable. Relaunch dekopon via Album + R.");
     }
 
+    const SwitchFrontend::ModuleCheck modules = SwitchFrontend::CheckRuntimeModules();
+    if (!modules.error.empty()) {
+        SwitchFrontend::SetShellNotice(modules.error);
+    }
+
     PadState pad;
 #ifdef __SWITCH2__
     if (R_FAILED(hidSetTouchScreenOutputRanges(1920, 1080))) {
@@ -518,6 +524,9 @@ int main(int argc, char* argv[]) {
     SwitchFrontend::InitializeInput();
 
     std::string pending_rom = (argc > 1 && argv[1] != nullptr) ? argv[1] : std::string{};
+    if (!modules.can_run_games) {
+        pending_rom.clear();
+    }
 
     while (appletMainLoop()) {
         std::string rom;

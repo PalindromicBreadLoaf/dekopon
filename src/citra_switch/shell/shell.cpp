@@ -163,7 +163,10 @@ brls::View* CreateRoot() {
 } // namespace
 
 void SetShellNotice(const std::string& text) {
-    s_notice = text;
+    if (!s_notice.empty()) {
+        s_notice += "\n\n";
+    }
+    s_notice += text;
 }
 
 namespace Shell {
