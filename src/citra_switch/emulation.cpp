@@ -402,6 +402,13 @@ void EmuThread(std::string path) {
             LOG_ERROR(Frontend, "Save state operation failed: {}", system.GetStatusDetails());
             continue;
         }
+        if (result == Core::System::ResultStatus::ErrorSavestateBuildMismatch) {
+            LOG_ERROR(Frontend, "Save state was made by a different version ({})",
+                      system.GetStatusDetails());
+            VideoCore::PostOverlayToast(
+                "This state was made by a different version of Dekopon and cannot be loaded", 4000);
+            continue;
+        }
         if (result == Core::System::ResultStatus::ShutdownRequested) {
             LOG_INFO(Frontend, "Guest requested shutdown");
         } else {
