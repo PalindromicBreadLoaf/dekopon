@@ -1010,6 +1010,9 @@ void BuildGraphics(std::vector<SettingEntry>& out) {
     t << Toggle({"Async Shader Compilation",
                  "Builds shaders on a background thread. Cuts hitching at the cost of one-time visual bugs."},
                 v.async_shader_compilation);
+    t << Toggle({"Async Vertex Shader Compilation",
+                 "Builds vertex shaders on the background thread. May cause temporary visual issues."},
+                v.async_vertex_shader_compilation);
     t << Toggle({"Disk Shader Cache",
                  "Keeps compiled shaders on the SD card so later runs hitch less."},
                 v.use_disk_shader_cache);

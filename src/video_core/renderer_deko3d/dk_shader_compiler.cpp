@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <mutex>
+#include <string>
 #include "common/deko3d_name.h"
 #include "common/logging/log.h"
 #include "video_core/renderer_deko3d/dk_shader_compiler.h"
@@ -29,12 +30,8 @@ int StageToUam(Stage stage) {
 
 std::mutex s_compile_mutex;
 
-} // namespace
-
-std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view source,
-                                             std::string_view name) {
-    const std::string full_source{source};
-
+template <typename Compile>
+std::optional<std::vector<u8>> RunCompiler(std::string_view name, Compile&& compile) {
     const auto start = std::chrono::steady_clock::now();
 
     size_t dksh_size = 0;
@@ -42,7 +39,7 @@ std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view sourc
     void* dksh = nullptr;
     {
         std::lock_guard guard(s_compile_mutex);
-        dksh = UamCompileGlsl(full_source.c_str(), StageToUam(stage), &dksh_size, &log);
+        dksh = compile(&dksh_size, &log);
     }
 
     const bool have_log = log != nullptr && log[0] != '\0';
@@ -67,6 +64,27 @@ std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view sourc
     std::vector<u8> blob(bytes, bytes + dksh_size);
     std::free(dksh);
     return blob;
+}
+
+} // namespace
+
+std::optional<std::vector<u8>> CompileShader(Stage stage, std::string_view source,
+                                             std::string_view name) {
+    const std::string glsl{source};
+    return RunCompiler(name, [&](size_t* size, char** log) {
+        return UamCompileGlsl(glsl.c_str(), StageToUam(stage), size, log);
+    });
+}
+
+std::optional<std::vector<u8>> CompileSource(Stage stage, const ShaderSource& source,
+                                             std::string_view name) {
+    if (const auto* const glsl = std::get_if<std::string>(&source)) {
+        return CompileShader(stage, *glsl, name);
+    }
+    const auto& spirv = std::get<std::vector<u32>>(source);
+    return RunCompiler(name, [&](size_t* size, char** log) {
+        return UamCompileSpirv(spirv.data(), spirv.size(), StageToUam(stage), size, log);
+    });
 }
 
 } // namespace Deko3D::ShaderCompiler

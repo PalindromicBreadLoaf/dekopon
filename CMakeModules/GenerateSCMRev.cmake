@@ -19,6 +19,7 @@ set(HASH_FILES
     "${VIDEO_CORE}/renderer_deko3d/dk_disk_cache.cpp"
     "${VIDEO_CORE}/renderer_deko3d/dk_rasterizer.cpp"
     "${VIDEO_CORE}/renderer_deko3d/dk_shader_compiler.cpp"
+    "${VIDEO_CORE}/renderer_deko3d/dk_shader_source.cpp"
     "${VIDEO_CORE}/shader/generator/glsl_fs_shader_gen.cpp"
     "${VIDEO_CORE}/shader/generator/glsl_fs_shader_gen.h"
     "${VIDEO_CORE}/shader/generator/glsl_shader_decompiler.cpp"

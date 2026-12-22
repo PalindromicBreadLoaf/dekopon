@@ -26,9 +26,8 @@
 #include "video_core/renderer_deko3d/dk_common.h"
 #include "video_core/renderer_deko3d/dk_rasterizer.h"
 #include "video_core/renderer_deko3d/dk_shader_compiler.h"
+#include "video_core/renderer_deko3d/dk_shader_source.h"
 #include "video_core/renderer_deko3d/pica_to_dk.h"
-#include "video_core/shader/generator/glsl_fs_shader_gen.h"
-#include "video_core/shader/generator/glsl_shader_gen.h"
 #include "video_core/shader/generator/pica_fs_config.h"
 #include "video_core/shader/generator/shader_gen.h"
 #include "video_core/shader/generator/shader_uniforms.h"
@@ -129,16 +128,10 @@ RasterizerDeko3D::RasterizerDeko3D(Memory::MemorySystem& memory, Pica::PicaCore&
     sampler_descriptor_set = image_descriptor_set + image_bytes;
     image_slot_ring.Init(scheduler, NumImageDescriptors - FirstDynamicImageSlot);
 
-    fs_profile = Pica::Shader::Profile{
-        .has_separable_shaders = true,
-        .has_blend_minmax_factor = true,
-        .has_minus_one_to_one_range = false,
-        .has_logic_op = true,
-        .implicit_tex_lod = true,
-        .is_vulkan = false,
-    };
-
-    if (Settings::values.async_shader_compilation.GetValue()) {
+    spirv_fragment_shaders = Settings::values.spirv_shader_gen.GetValue();
+    async_fragment_shaders = Settings::values.async_shader_compilation.GetValue();
+    async_vertex_shaders = Settings::values.async_vertex_shader_compilation.GetValue();
+    if (async_fragment_shaders || async_vertex_shaders) {
         shader_worker = std::make_unique<ShaderWorker>();
     }
 
@@ -828,71 +821,103 @@ void RasterizerDeko3D::LoadDiskCache(u64 program_id, const std::atomic_bool& sto
     if (callback) {
         callback(VideoCore::LoadCallbackStage::Prepare, 0, 0, "");
     }
-    const auto entries = disk_cache.Open(program_id);
+    const auto entries = disk_cache.Open(program_id, spirv_fragment_shaders);
     std::size_t loaded = 0;
+    std::vector<const ShaderDiskCache::Entry*> inputs;
     for (const auto& entry : entries) {
-        if (stop_loading) {
-            break;
+        if (entry.type == ShaderDiskCache::Type::VertexLink) {
+            vertex_sources.emplace(entry.hash, entry.source_hash);
+            continue;
         }
-        auto& shaders = entry.stage == ShaderDiskCache::Stage::Vertex ? vertex_shaders
-                                                                       : fragment_shaders;
+        if (entry.type == ShaderDiskCache::Type::VertexInput ||
+            entry.type == ShaderDiskCache::Type::FragmentInput) {
+            inputs.push_back(&entry);
+            continue;
+        }
+        auto& shaders = entry.type == ShaderDiskCache::Type::VertexShader ? vertex_shaders
+                                                                          : fragment_shaders;
         if (shaders.contains(entry.hash)) {
             continue;
         }
         DkShader shader{};
-        if (UploadShaderCode(entry.dksh, shader)) {
+        if (UploadShaderCode(entry.data, shader)) {
             shaders.emplace(entry.hash, shader);
             ++loaded;
         }
     }
-    LOG_INFO(Render, DEKO3D_NAME ": loaded {} of {} cached shaders for {:016X}", loaded,
-             entries.size(), program_id);
+
+    std::erase_if(inputs, [this](const ShaderDiskCache::Entry* input) {
+        const bool vertex = input->type == ShaderDiskCache::Type::VertexInput;
+        return (vertex ? vertex_shaders : fragment_shaders).contains(input->hash);
+    });
+    std::size_t compiled = 0;
+    for (const auto* input : inputs) {
+        if (stop_loading) {
+            break;
+        }
+        if (callback) {
+            callback(VideoCore::LoadCallbackStage::Build, compiled, inputs.size(), "");
+        }
+        CompileCachedInput(*input);
+        ++compiled;
+    }
+    LOG_INFO(Render, DEKO3D_NAME ": loaded {} and compiled {} of {} cached shaders for {:016X}",
+             loaded, compiled, loaded + inputs.size(), program_id);
     if (callback) {
         callback(VideoCore::LoadCallbackStage::Complete, 0, 0, "");
     }
 }
 
+void RasterizerDeko3D::CompileCachedInput(const ShaderDiskCache::Entry& input) {
+    const bool vertex = input.type == ShaderDiskCache::Type::VertexInput;
+    std::optional<ShaderSource> source;
+    if (vertex) {
+        source = GenerateVertexSource(input.data);
+    } else if (const auto fragment = FragmentInput::FromBytes(input.data)) {
+        source = FragmentShaderKey{*fragment}.Generate(spirv_fragment_shaders);
+    }
+    if (!source) {
+        return;
+    }
+    const auto stage = vertex ? ShaderCompiler::Stage::Vertex : ShaderCompiler::Stage::Fragment;
+    const std::string name = fmt::format("{}_{:016x}", vertex ? "vs" : "fs", input.hash);
+    InstallShader(stage, input.hash, HashSource(*source),
+                  ShaderCompiler::CompileSource(stage, *source, name));
+}
+
 const DkShader* RasterizerDeko3D::GetFragmentShader() {
     MICROPROFILE_SCOPE(Deko3D_GetFragmentShader);
-    Pica::Shader::FSConfig fs_config{regs};
-    fs_config.Canonicalize(fs_profile);
-
-    if (fs_config.framebuffer.scissor_test_mode == ScissorMode::Include) {
-        fs_config.framebuffer.scissor_test_mode.Assign(ScissorMode::Disabled);
+    const FragmentInput input{Pica::Shader::FSConfig{regs, false}, depth_from_viewport,
+                              UsesCustomNormal()};
+    const auto [known_key, new_input] = fragment_keys.try_emplace(input.Hash());
+    if (new_input) {
+        known_key->second = FragmentShaderKey{input}.Hash();
     }
-    constexpr u64 FragDepthVariantSalt = 0x9e3779b97f4a7c15ULL;
-    constexpr u64 CustomNormalVariantSalt = 0xc2b2ae3d27d4eb4fULL;
-    Pica::Shader::UserConfig user_config{};
-    user_config.use_custom_normal.Assign(UsesCustomNormal());
-    const u64 hash = fs_config.Hash() ^ (depth_from_viewport ? 0 : FragDepthVariantSalt) ^
-                     (user_config.use_custom_normal ? CustomNormalVariantSalt : 0);
+    const u64 hash = known_key->second;
     if (const auto it = fragment_shaders.find(hash); it != fragment_shaders.end()) {
         return it->second ? &*it->second : nullptr;
     }
 
-    if (shader_worker) {
+    if (async_fragment_shaders) {
         if (const DkShader* shader = CollectShaders(fragment_shaders, hash)) {
             return shader;
         }
         if (!pending_fragment_shaders.insert(hash).second) {
+            shader_worker->Touch(ShaderCompiler::Stage::Fragment, hash);
             return nullptr;
         }
     }
 
+    disk_cache.AppendInput(ShaderDiskCache::Type::FragmentInput, hash, input.Bytes());
+    ShaderSource source = FragmentShaderKey{input}.Generate(spirv_fragment_shaders);
     const std::string name = fmt::format("fs_{:016x}", hash);
-    std::string source = "#version 460\n";
-    Pica::Shader::Profile profile = fs_profile;
-    profile.depth_from_viewport = depth_from_viewport;
-    source +=
-        Pica::Shader::Generator::GLSL::GenerateFragmentShader(fs_config, user_config, profile);
-    if (shader_worker) {
+    if (async_fragment_shaders) {
         shader_worker->Enqueue(ShaderCompiler::Stage::Fragment, hash, std::move(source), name);
         return nullptr;
     }
-    const auto dksh =
-        ShaderCompiler::CompileShader(ShaderCompiler::Stage::Fragment, source, name);
-
-    return InstallShader(ShaderCompiler::Stage::Fragment, hash, dksh);
+    return InstallShader(ShaderCompiler::Stage::Fragment, hash, HashSource(source),
+                         ShaderCompiler::CompileSource(ShaderCompiler::Stage::Fragment, source,
+                                                       name));
 }
 
 const DkShader* RasterizerDeko3D::GetVertexShader() {
@@ -901,42 +926,65 @@ const DkShader* RasterizerDeko3D::GetVertexShader() {
 
     Generator::PicaVSConfig config{regs, pica.vs_setup};
     constexpr u64 AccurateMulVariantSalt = 0x165667b19e3779f9ULL;
-    const u64 hash = config.Hash() ^ (accurate_mul ? AccurateMulVariantSalt : 0);
-    if (const auto it = vertex_shaders.find(hash); it != vertex_shaders.end()) {
-        return it->second ? &*it->second : nullptr;
+    const u64 config_hash = config.Hash() ^ (accurate_mul ? AccurateMulVariantSalt : 0);
+
+    // Returns true if the source is already compiled, is known to be broken, or is being compiled.
+    const DkShader* shader = nullptr;
+    const auto find_source = [&](u64 hash) {
+        auto it = vertex_shaders.find(hash);
+        if (it == vertex_shaders.end() && async_vertex_shaders) {
+            CollectShaders(vertex_shaders, hash);
+            it = vertex_shaders.find(hash);
+        }
+        if (it != vertex_shaders.end()) {
+            shader = it->second ? &*it->second : nullptr;
+            return true;
+        }
+        if (pending_vertex_shaders.contains(hash)) {
+            shader_worker->Touch(ShaderCompiler::Stage::Vertex, hash);
+            return true;
+        }
+        return false;
+    };
+
+    const auto known_source = vertex_sources.find(config_hash);
+    if (known_source != vertex_sources.end() && find_source(known_source->second)) {
+        return shader;
     }
 
-    Generator::ExtraVSConfig extra{};
-    extra.use_clip_planes = false;
-    extra.use_geometry_shader = false;
-    extra.sanitize_mul = accurate_mul;
-    extra.separable_shader = true;
-    extra.load_flags.fill(Generator::AttribLoadFlags::Float);
-
-    const std::string body =
-        Generator::GLSL::GenerateVertexShader(pica.vs_setup, config, extra);
-
-    if (body.empty()) {
-        vertex_shaders.emplace(hash, std::nullopt);
+    auto source = GenerateVertexSource(pica.vs_setup, config, accurate_mul);
+    if (!source) {
+        constexpr u64 NoSource = 0;
+        vertex_sources.insert_or_assign(config_hash, NoSource);
+        vertex_shaders.emplace(NoSource, std::nullopt);
         return nullptr;
     }
 
-    const std::string name = fmt::format("vs_{:016x}", hash);
-    std::string source = "#version 460\n" + body;
-    if (const auto block = source.find("    vec4 gl_Position;\n};"); block != std::string::npos) {
-        source.insert(block + 22, "    float gl_ClipDistance[8];\n");
-        if (const auto end = source.rfind('}'); end != std::string::npos) {
-            source.insert(end, "    for (int i = 0; i < 8; ++i) {\n        gl_ClipDistance[i] = 0.0;\n    }\n");
-        }
+    const u64 hash = HashSource(*source);
+    disk_cache.AppendInput(ShaderDiskCache::Type::VertexInput, hash,
+                           SerializeVertexInput(pica.vs_setup, config, accurate_mul));
+    if (vertex_sources.insert_or_assign(config_hash, hash).second) {
+        disk_cache.AppendVertexLink(config_hash, hash);
     }
-    // CPU and GPU depth calculations aren't the same precision, so these must
-    // be compiled inline to prevent Z-fighting
-    const auto dksh =
-        ShaderCompiler::CompileShader(ShaderCompiler::Stage::Vertex, source, name);
-    return InstallShader(ShaderCompiler::Stage::Vertex, hash, dksh);
+    if (find_source(hash)) {
+        return shader;
+    }
+
+    const std::string name = fmt::format("vs_{:016x}", hash);
+    // CPU and GPU depth calculations aren't exactly identical, so compiling inline avoids
+    // Z-fighting while taking longer.
+    if (async_vertex_shaders) {
+        pending_vertex_shaders.insert(hash);
+        shader_worker->Enqueue(ShaderCompiler::Stage::Vertex, hash, std::move(*source), name);
+        return nullptr;
+    }
+    return InstallShader(ShaderCompiler::Stage::Vertex, hash, hash,
+                         ShaderCompiler::CompileSource(ShaderCompiler::Stage::Vertex, *source,
+                                                       name));
 }
 
 const DkShader* RasterizerDeko3D::InstallShader(ShaderCompiler::Stage stage, u64 hash,
+                                                u64 source_hash,
                                                 const std::optional<std::vector<u8>>& dksh) {
     const bool vertex = stage == ShaderCompiler::Stage::Vertex;
     auto& shaders = vertex ? vertex_shaders : fragment_shaders;
@@ -945,8 +993,9 @@ const DkShader* RasterizerDeko3D::InstallShader(ShaderCompiler::Stage stage, u64
         shaders.emplace(hash, std::nullopt);
         return nullptr;
     }
-    disk_cache.Append(vertex ? ShaderDiskCache::Stage::Vertex : ShaderDiskCache::Stage::Fragment,
-                      hash, *dksh);
+    disk_cache.AppendShader(vertex ? ShaderDiskCache::Type::VertexShader
+                                   : ShaderDiskCache::Type::FragmentShader,
+                            hash, source_hash, *dksh);
     const auto result = shaders.insert_or_assign(hash, shader);
     return &*result.first->second;
 }
@@ -954,8 +1003,11 @@ const DkShader* RasterizerDeko3D::InstallShader(ShaderCompiler::Stage stage, u64
 const DkShader* RasterizerDeko3D::CollectShaders(
     const std::unordered_map<u64, std::optional<DkShader>>& wanted_map, u64 wanted_hash) {
     for (const auto& result : shader_worker->Collect()) {
-        pending_fragment_shaders.erase(result.hash);
-        InstallShader(result.stage, result.hash, result.dksh);
+        const bool vertex = result.stage == ShaderCompiler::Stage::Vertex;
+        (vertex ? pending_vertex_shaders : pending_fragment_shaders).erase(result.hash);
+        if (!result.dropped) {
+            InstallShader(result.stage, result.hash, result.source_hash, result.dksh);
+        }
     }
     const auto it = wanted_map.find(wanted_hash);
     return it != wanted_map.end() && it->second ? &*it->second : nullptr;

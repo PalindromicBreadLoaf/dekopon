@@ -20,6 +20,8 @@ enum UamStage {
     UamStage_Compute = 5,
 };
 
-// Compiles GLSL to a DKSH blob.
+// Compiles shaders to DKSH.
 void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_log);
+void* UamCompileSpirv(const uint32_t* words, size_t num_words, int stage, size_t* out_size,
+                      char** out_log);
 }

@@ -18,7 +18,6 @@
 #include "video_core/renderer_deko3d/dk_scheduler.h"
 #include "video_core/renderer_deko3d/dk_shader.h"
 #include "video_core/renderer_deko3d/dk_texture_runtime.h"
-#include "video_core/shader/generator/profile.h"
 
 namespace Memory {
 class MemorySystem;
@@ -105,7 +104,9 @@ private:
     [[nodiscard]] bool UsesCustomNormal() const;
     /// Decompiles the current PICA vertex shader to a DKSH.
     const DkShader* GetVertexShader();
-    const DkShader* InstallShader(ShaderCompiler::Stage stage, u64 hash,
+    /// Compiles a cached shader whose binary is missing or out of date.
+    void CompileCachedInput(const ShaderDiskCache::Entry& input);
+    const DkShader* InstallShader(ShaderCompiler::Stage stage, u64 hash, u64 source_hash,
                                   const std::optional<std::vector<u8>>& dksh);
     /// Installs whatever the worker has finished.
     const DkShader* CollectShaders(
@@ -165,15 +166,18 @@ private:
     DkShader uber_fsh{};
     bool shaders_ok = false;
 
-    Pica::Shader::Profile fs_profile{};
     bool depth_from_viewport = false;
     float viewport_near = 0.0f;
     float viewport_far = 1.0f;
-    // Specialised fragment shaders keyed by canonical FSConfig hash.
+    std::unordered_map<u64, u64> fragment_keys;
     std::unordered_map<u64, std::optional<DkShader>> fragment_shaders;
-    // Decompiled vertex shaders keyed by PicaVSConfig hash.
+    std::unordered_map<u64, u64> vertex_sources;
     std::unordered_map<u64, std::optional<DkShader>> vertex_shaders;
     std::unordered_set<u64> pending_fragment_shaders;
+    std::unordered_set<u64> pending_vertex_shaders;
+    bool spirv_fragment_shaders = false;
+    bool async_fragment_shaders = false;
+    bool async_vertex_shaders = false;
     std::unique_ptr<ShaderWorker> shader_worker;
     ShaderDiskCache disk_cache;
     std::vector<DkMemBlock> shader_code_arena;

@@ -103,6 +103,7 @@ void LogSettings() {
     log_setting("Renderer_AsyncGPU", values.async_gpu_emulation.GetValue());
     log_setting("Renderer_StrictGPUSync", values.strict_gpu_sync.GetValue());
     log_setting("Renderer_AsyncShaders", values.async_shader_compilation.GetValue());
+    log_setting("Renderer_AsyncVertexShaders", values.async_vertex_shader_compilation.GetValue());
     log_setting("Renderer_AsyncPresentation", values.async_presentation.GetValue());
     log_setting("Renderer_SpirvShaderGen", values.spirv_shader_gen.GetValue());
     log_setting("Renderer_DisableSpirvOptimizer", values.disable_spirv_optimizer.GetValue());
@@ -253,6 +254,7 @@ void RestoreGlobalState(bool is_powered_on) {
     values.async_gpu_emulation.SetGlobal(true);
     values.strict_gpu_sync.SetGlobal(true);
     values.async_shader_compilation.SetGlobal(true);
+    values.async_vertex_shader_compilation.SetGlobal(true);
     values.async_presentation.SetGlobal(true);
     values.use_hw_shader.SetGlobal(true);
     values.use_disk_shader_cache.SetGlobal(true);

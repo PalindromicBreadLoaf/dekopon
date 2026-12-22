@@ -4,8 +4,8 @@
 
 #pragma once
 
+#include <chrono>
 #include <condition_variable>
-#include <deque>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -16,13 +16,15 @@
 
 namespace Deko3D {
 
-// Compiles GLSL to DKSH off the emulation thread.
+// Compiles shaders to DKSH off the emulation thread.
 class ShaderWorker {
 public:
     struct Result {
         ShaderCompiler::Stage stage;
         u64 hash;
         std::optional<std::vector<u8>> dksh;
+        u64 source_hash = 0;
+        bool dropped = false;
     };
 
     ShaderWorker();
@@ -31,7 +33,9 @@ public:
     ShaderWorker(const ShaderWorker&) = delete;
     ShaderWorker& operator=(const ShaderWorker&) = delete;
 
-    void Enqueue(ShaderCompiler::Stage stage, u64 hash, std::string source, std::string name);
+    void Enqueue(ShaderCompiler::Stage stage, u64 hash, ShaderSource source, std::string name);
+
+    void Touch(ShaderCompiler::Stage stage, u64 hash);
 
     [[nodiscard]] std::vector<Result> Collect();
 
@@ -39,15 +43,17 @@ private:
     struct Job {
         ShaderCompiler::Stage stage;
         u64 hash;
-        std::string source;
+        ShaderSource source;
         std::string name;
+        std::chrono::steady_clock::time_point last_wanted;
     };
 
     void Run();
+    std::optional<Job> TakeNext();
 
     std::mutex mutex;
     std::condition_variable cv;
-    std::deque<Job> jobs;
+    std::vector<Job> jobs;
     std::vector<Result> results;
     bool stop = false;
     std::thread thread;

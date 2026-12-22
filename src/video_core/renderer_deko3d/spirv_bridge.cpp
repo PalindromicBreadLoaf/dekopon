@@ -49,17 +49,20 @@ bool InitializeBackend() {
 #endif
 }
 
-bool EnsureInitialized() {
-    static const bool initialized = glslang::InitializeProcess() && InitializeBackend();
-    return initialized;
-}
-
 char* DupLog(const std::string& text) {
     char* log = static_cast<char*>(std::malloc(text.size() + 1));
     if (log) {
         std::memcpy(log, text.c_str(), text.size() + 1);
     }
     return log;
+}
+
+bool EnsureInitialized(char** out_log) {
+    static const bool initialized = glslang::InitializeProcess() && InitializeBackend();
+    if (!initialized) {
+        *out_log = DupLog("the shader compiler failed to initialise");
+    }
+    return initialized;
 }
 
 #ifndef __SWITCH2__
@@ -72,15 +75,33 @@ uint32_t ScratchPerWarp(const void* dksh) {
 }
 #endif
 
+void* CompileWords(const uint32_t* words, size_t num_words, int stage, size_t* out_size,
+                   char** out_log) {
+#ifdef __SWITCH2__
+    void* const dksh =
+        uam2rt_compile_spirv(words, num_words, static_cast<Uam2rtStage>(stage), "main",
+                             nullptr, 0, out_size, out_log);
+#else
+    void* dksh =
+        uamrt_compile_spirv(words, num_words, static_cast<UamrtStage>(stage), "main",
+                            nullptr, 0, out_size, out_log);
+    if (dksh && ScratchPerWarp(dksh) > UamMaxPerWarpScratch) {
+        std::free(*out_log);
+        *out_log = DupLog("shader needs more scratch than the queue provides");
+        std::free(dksh);
+        dksh = nullptr;
+    }
+#endif
+    return dksh;
+}
+
 } // namespace
 
 void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_log) {
     *out_size = 0;
     *out_log = nullptr;
 
-    if (!EnsureInitialized()) {
-        *out_log = DupLog("the shader compiler failed to initialise (is "
-                          "sdmc:/lib/uamrt.dnro present?)");
+    if (!EnsureInitialized(out_log)) {
         return nullptr;
     }
 
@@ -113,20 +134,15 @@ void* UamCompileGlsl(const char* glsl, int stage, size_t* out_size, char** out_l
     options.optimizeSize = true;
     glslang::GlslangToSpv(*program.getIntermediate(lang), spirv, &options);
 
-#ifdef __SWITCH2__
-    void* const dksh =
-        uam2rt_compile_spirv(spirv.data(), spirv.size(), static_cast<Uam2rtStage>(stage), "main",
-                             nullptr, 0, out_size, out_log);
-#else
-    void* dksh =
-        uamrt_compile_spirv(spirv.data(), spirv.size(), static_cast<UamrtStage>(stage), "main",
-                            nullptr, 0, out_size, out_log);
-    if (dksh && ScratchPerWarp(dksh) > UamMaxPerWarpScratch) {
-        std::free(*out_log);
-        *out_log = DupLog("shader needs more scratch per warp than the queue provides");
-        std::free(dksh);
-        dksh = nullptr;
+    return CompileWords(spirv.data(), spirv.size(), stage, out_size, out_log);
+}
+
+void* UamCompileSpirv(const uint32_t* words, size_t num_words, int stage, size_t* out_size,
+                      char** out_log) {
+    *out_size = 0;
+    *out_log = nullptr;
+    if (!EnsureInitialized(out_log)) {
+        return nullptr;
     }
-#endif
-    return dksh;
+    return CompileWords(words, num_words, stage, out_size, out_log);
 }

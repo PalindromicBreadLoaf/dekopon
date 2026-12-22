@@ -216,8 +216,6 @@ if (ENABLE_VULKAN)
         $<$<NOT:$<BOOL:${ENABLE_LIBRETRO}>>:renderer_vulkan/vk_swapchain.h>
         renderer_vulkan/vk_texture_runtime.cpp
         renderer_vulkan/vk_texture_runtime.h
-        shader/generator/spv_fs_shader_gen.cpp
-        shader/generator/spv_fs_shader_gen.h
     )
     target_link_libraries(video_core PRIVATE vulkan-headers vma sirit SPIRV glslang)
     if (ENABLE_LSFG_VK)
@@ -231,6 +229,13 @@ if (ENABLE_VULKAN)
         # vulkan.hpp changes type definitions when platform extensions are enabled.
         target_compile_definitions(video_core PRIVATE VK_USE_PLATFORM_VI_NN)
     endif()
+endif()
+
+if (ENABLE_VULKAN OR ENABLE_DEKO3D)
+    target_sources(video_core PRIVATE
+        shader/generator/spv_fs_shader_gen.cpp
+        shader/generator/spv_fs_shader_gen.h
+    )
 endif()
 
 if (ENABLE_DEKO3D)
@@ -251,6 +256,8 @@ if (ENABLE_DEKO3D)
         renderer_deko3d/dk_shader.h
         renderer_deko3d/dk_shader_compiler.cpp
         renderer_deko3d/dk_shader_compiler.h
+        renderer_deko3d/dk_shader_source.cpp
+        renderer_deko3d/dk_shader_source.h
         renderer_deko3d/dk_shader_worker.cpp
         renderer_deko3d/dk_shader_worker.h
         renderer_deko3d/dk_texture_filter.cpp
@@ -274,7 +281,7 @@ if (ENABLE_DEKO3D)
         include(Uamrt)
         target_link_libraries(video_core PRIVATE uamrt_dnro)
     endif()
-    target_link_libraries(video_core PRIVATE deko3d glslang SPIRV glslang-default-resource-limits)
+    target_link_libraries(video_core PRIVATE deko3d sirit glslang SPIRV glslang-default-resource-limits)
 
     if (ENABLE_LSFG)
         target_sources(video_core PRIVATE
