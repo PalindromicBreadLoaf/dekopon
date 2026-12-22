@@ -2,6 +2,7 @@
 // Licensed under GPLv3 or any later version
 // Refer to the LICENSE.txt file included.
 
+#include <algorithm>
 #include <cstring>
 #include "common/alignment.h"
 #include "common/math_util.h"
@@ -97,6 +98,8 @@ MICROPROFILE_DEFINE(Draw_IndexMinMax, "Draw", "Index min/max scan", MP_RGB(200, 
 CITRA_PROFILE_COUNTER_DEFINE(vs_input_size, "Draw", "vs_input_size bytes");
 CITRA_PROFILE_COUNTER_DEFINE(vertex_span, "Draw", "vertex span");
 CITRA_PROFILE_COUNTER_DEFINE(index_count, "Draw", "index count");
+MICROPROFILE_DEFINE(Draw_VertexCompact, "Draw", "Vertex compaction", MP_RGB(160, 60, 200));
+CITRA_PROFILE_COUNTER_DEFINE(compacted_span, "Draw", "compacted vertices");
 
 [[gnu::hot]] RasterizerAccelerated::VertexArrayInfo RasterizerAccelerated::AnalyzeVertexArray(
     bool is_indexed, u32 stride_alignment) {
@@ -164,6 +167,68 @@ u32 RasterizerAccelerated::VertexInputSize(u32 vertex_num, u32 stride_alignment)
         }
     }
     return vs_input_size;
+}
+
+bool RasterizerAccelerated::BuildVertexCompaction(bool is_indexed, const VertexArrayInfo& info) {
+    constexpr u32 MinCompactionInputSize = 8 * 1024;
+    constexpr u32 MinCompactionRatio = 4;
+    constexpr u32 IndexSpaceSize = 0x10000;
+
+    compaction.active = false;
+    if (!is_indexed) {
+        return false;
+    }
+
+    const u32 index_count = regs.pipeline.num_vertices;
+    const u32 span = info.vs_input_index_max - info.vs_input_index_min + 1;
+    if (index_count == 0 || info.vs_input_size < MinCompactionInputSize ||
+        span < static_cast<u64>(index_count) * MinCompactionRatio) {
+        return false;
+    }
+
+    const auto& index_info = regs.pipeline.index_array;
+    const u8* index_data = memory.GetPhysicalPointer(
+        regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() + index_info.offset);
+    if (index_data == nullptr) {
+        return false;
+    }
+
+    MICROPROFILE_SCOPE(Draw_VertexCompact);
+
+    if (compaction.remap.empty()) {
+        compaction.remap.resize(IndexSpaceSize);
+    }
+    if (++compaction.epoch > 0xFFFF) {
+        std::fill(compaction.remap.begin(), compaction.remap.end(), 0);
+        compaction.epoch = 1;
+    }
+    const u32 tag = compaction.epoch << 16;
+
+    compaction.sources.clear();
+    compaction.indices.resize(index_count);
+
+    const bool index_u16 = index_info.format != 0;
+    const u16* index_data_16 = reinterpret_cast<const u16*>(index_data);
+    const u32 base = info.vs_input_index_min;
+
+    for (u32 i = 0; i < index_count; i++) {
+        const u32 index = index_u16 ? index_data_16[i] : index_data[i];
+        u32& entry = compaction.remap[index];
+        if ((entry & 0xFFFF0000u) != tag) {
+            entry = tag | static_cast<u32>(compaction.sources.size());
+            compaction.sources.push_back(static_cast<u16>(index - base));
+        }
+        compaction.indices[i] = static_cast<u16>(entry & 0xFFFFu);
+    }
+
+    compaction.unique_count = static_cast<u32>(compaction.sources.size());
+    if (compaction.unique_count >= span) {
+        return false;
+    }
+
+    compaction.active = true;
+    CITRA_PROFILE_COUNT(compacted_span, compaction.unique_count);
+    return true;
 }
 
 #ifdef ENABLE_FREECAM

@@ -1010,13 +1010,33 @@ bool RasterizerDeko3D::SetupVertexArray() {
         const PAddr data_addr =
             base_address + loader.data_offset + (vs_input_index_min * loader.byte_count);
         const u32 data_size = loader.byte_count * vertex_num;
-        const u64 key = (u64{data_addr} << 32) | data_size;
-        VertexCopy& copy = vertex_copies[(key * 0x9E3779B97F4A7C15ull) >> 56];
         u32 buffer_offset = 0;
         const auto src_ref = memory.GetPhysicalRef(data_addr);
         if (!src_ref || src_ref.GetSize() < data_size) {
             return false;
         }
+        accel_buffers[binding] = {loader.byte_count, 0};
+        ++accel_binding_count;
+
+        if (compaction.active) {
+            const u32 stride = loader.byte_count;
+            const u32 compacted_size = stride * compaction.unique_count;
+            res_cache.FlushRegion(data_addr, data_size);
+            u8* dst = MapStream(stream_buffer, compacted_size, 4, buffer_offset);
+            if (dst == nullptr) {
+                return false;
+            }
+            const u8* const src = src_ref.GetPtr();
+            for (u32 slot = 0; slot < compaction.unique_count; ++slot) {
+                std::memcpy(dst + slot * stride, src + compaction.sources[slot] * stride, stride);
+            }
+            accel_buffer_addrs[binding] = stream_buffer.gpu_addr + buffer_offset;
+            accel_buffer_sizes[binding] = compacted_size;
+            continue;
+        }
+
+        const u64 key = (u64{data_addr} << 32) | data_size;
+        VertexCopy& copy = vertex_copies[(key * 0x9E3779B97F4A7C15ull) >> 56];
         const u64 hash = Common::ComputeHash64(src_ref.GetPtr(), data_size);
         if (copy.key == key && copy.epoch == vertex_epoch && copy.hash == hash &&
             !res_cache.MayHaveDirtyData(data_addr, data_size)) {
@@ -1034,10 +1054,8 @@ bool RasterizerDeko3D::SetupVertexArray() {
                     Common::ComputeHash64(src_ref.GetPtr(), data_size)};
         }
 
-        accel_buffers[binding] = {loader.byte_count, 0};
         accel_buffer_addrs[binding] = stream_buffer.gpu_addr + buffer_offset;
         accel_buffer_sizes[binding] = data_size;
-        ++accel_binding_count;
     }
 
     SetupFixedAttribs();
@@ -1091,12 +1109,16 @@ void RasterizerDeko3D::SetupFixedAttribs() {
 }
 
 bool RasterizerDeko3D::SetupIndexArray() {
-    const bool index_u16 = regs.pipeline.index_array.format != 0;
+    const bool index_u16 = compaction.active || regs.pipeline.index_array.format != 0;
     const u32 index_size = index_u16 ? 2 : 1;
     const u32 bytes = regs.pipeline.num_vertices * index_size;
 
-    const u8* src = memory.GetPhysicalPointer(
-        regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() + regs.pipeline.index_array.offset);
+    const u8* src =
+        compaction.active
+            ? reinterpret_cast<const u8*>(compaction.indices.data())
+            : memory.GetPhysicalPointer(
+                  regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() +
+                  regs.pipeline.index_array.offset);
     if (src == nullptr) {
         return false;
     }
@@ -1131,6 +1153,7 @@ bool RasterizerDeko3D::AccelerateDrawBatch(bool is_indexed) {
     if (accel_vsh == nullptr) {
         return false;
     }
+    BuildVertexCompaction(is_indexed, vertex_info);
     if (!SetupVertexArray()) {
         return false;
     }
@@ -1503,8 +1526,10 @@ void RasterizerDeko3D::Draw(bool accelerate, bool is_indexed) {
                 continue;
             }
             if (is_indexed) {
+                const s32 vertex_offset =
+                    compaction.active ? 0 : -static_cast<s32>(vertex_info.vs_input_index_min);
                 dkCmdBufDrawIndexed(cb, accel_topology, regs.pipeline.num_vertices, 1, 0,
-                                    -static_cast<s32>(vertex_info.vs_input_index_min), 0);
+                                    vertex_offset, 0);
             } else {
                 dkCmdBufDraw(cb, accel_topology, regs.pipeline.num_vertices, 1, 0, 0);
             }

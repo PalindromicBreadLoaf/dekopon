@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include <vector>
 #include "common/vector_math.h"
 #include "video_core/rasterizer_interface.h"
 #include "video_core/shader/generator/pica_fs_config.h"
@@ -67,11 +68,23 @@ protected:
     /// Size of the vertex buffer needed to hold vertex_num vertices of every enabled loader.
     u32 VertexInputSize(u32 vertex_num, u32 stride_alignment) const;
 
+    struct VertexCompaction {
+        bool active{};
+        u32 unique_count{};
+        std::vector<u16> sources;
+        std::vector<u16> indices;
+        std::vector<u32> remap;
+        u32 epoch{};
+    };
+
+    bool BuildVertexCompaction(bool is_indexed, const VertexArrayInfo& info);
+
 protected:
     Memory::MemorySystem& memory;
     Pica::PicaCore& pica;
     Pica::RegsInternal& regs;
     std::vector<HardwareVertex> vertex_batch;
+    VertexCompaction compaction;
     Pica::Shader::UserConfig user_config{};
     Pica::Shader::Generator::VSUniformData vs_data{};
     Pica::Shader::Generator::FSUniformData fs_data{};

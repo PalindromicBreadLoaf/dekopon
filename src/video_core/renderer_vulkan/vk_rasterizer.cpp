@@ -31,8 +31,6 @@ MICROPROFILE_DEFINE(Vulkan_GS, "Vulkan", "Geometry Shader Setup", MP_RGB(128, 19
 MICROPROFILE_DEFINE(Vulkan_Drawing, "Vulkan", "Drawing", MP_RGB(128, 128, 192));
 MICROPROFILE_DEFINE(Vulkan_VertexArray, "Vulkan", "Vertex array upload", MP_RGB(60, 160, 200));
 MICROPROFILE_DEFINE(Vulkan_VertexFlush, "Vulkan", "Vertex range flush", MP_RGB(60, 200, 160));
-MICROPROFILE_DEFINE(Vulkan_VertexCompact, "Vulkan", "Vertex compaction", MP_RGB(160, 60, 200));
-CITRA_PROFILE_COUNTER_DEFINE(compacted_span, "Draw", "compacted vertices");
 
 using TriangleTopology = Pica::PipelineRegs::TriangleTopology;
 using VideoCore::SurfaceType;
@@ -485,71 +483,6 @@ bool RasterizerVulkan::SetupGeometryShader() {
     return pipeline_cache.UseFixedGeometryShader(regs);
 }
 
-namespace {
-constexpr u32 MinCompactionInputSize = 8 * 1024;
-constexpr u32 MinCompactionRatio = 4;
-constexpr u32 IndexSpaceSize = 0x10000;
-} // Anonymous namespace
-
-void RasterizerVulkan::BuildVertexCompaction(bool is_indexed) {
-    compaction.active = false;
-    if (!is_indexed) {
-        return;
-    }
-
-    const u32 index_count = regs.pipeline.num_vertices;
-    const u32 span = vertex_info.vs_input_index_max - vertex_info.vs_input_index_min + 1;
-    if (index_count == 0 || vertex_info.vs_input_size < MinCompactionInputSize ||
-        span < static_cast<u64>(index_count) * MinCompactionRatio) {
-        return;
-    }
-
-    const auto& index_info = regs.pipeline.index_array;
-    const u8* index_data = memory.GetPhysicalPointer(
-        regs.pipeline.vertex_attributes.GetPhysicalBaseAddress() + index_info.offset);
-    if (index_data == nullptr) {
-        return;
-    }
-
-    MICROPROFILE_SCOPE(Vulkan_VertexCompact);
-
-    if (compaction.remap.empty()) {
-        compaction.remap.resize(IndexSpaceSize);
-    }
-    if (++compaction.epoch > 0xFFFF) {
-        std::fill(compaction.remap.begin(), compaction.remap.end(), 0);
-        compaction.epoch = 1;
-    }
-    const u32 tag = compaction.epoch << 16;
-
-    compaction.sources.clear();
-    compaction.indices.resize(index_count);
-
-    const bool index_u16 = index_info.format != 0;
-    const u16* index_data_16 = reinterpret_cast<const u16*>(index_data);
-    const u32 base = vertex_info.vs_input_index_min;
-
-    for (u32 i = 0; i < index_count; i++) {
-        const u32 index = index_u16 ? index_data_16[i] : index_data[i];
-        u32& entry = compaction.remap[index];
-        if ((entry & 0xFFFF0000u) != tag) {
-            entry = tag | static_cast<u32>(compaction.sources.size());
-            compaction.sources.push_back(static_cast<u16>(index - base));
-        }
-        compaction.indices[i] = static_cast<u16>(entry & 0xFFFFu);
-    }
-
-    compaction.unique_count = static_cast<u32>(compaction.sources.size());
-    if (compaction.unique_count >= span) {
-        return;
-    }
-
-    compaction.active = true;
-    vertex_info.vs_input_size =
-        VertexInputSize(compaction.unique_count, instance.GetMinVertexStrideAlignment());
-    CITRA_PROFILE_COUNT(compacted_span, compaction.unique_count);
-}
-
 bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
     if (regs.pipeline.use_gs != Pica::PipelineRegs::UseGS::No) {
         if (regs.pipeline.gs_config.mode != Pica::PipelineRegs::GSMode::Point) {
@@ -575,7 +508,10 @@ bool RasterizerVulkan::AccelerateDrawBatch(bool is_indexed) {
         // Do not draw anything if the vertex array is invalid.
         return true;
     }
-    BuildVertexCompaction(is_indexed);
+    if (BuildVertexCompaction(is_indexed, vertex_info)) {
+        vertex_info.vs_input_size =
+            VertexInputSize(compaction.unique_count, instance.GetMinVertexStrideAlignment());
+    }
     {
         MICROPROFILE_SCOPE(Vulkan_VertexArray);
         SetupVertexArray();
