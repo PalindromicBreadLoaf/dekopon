@@ -43,7 +43,6 @@ to Nintendo are blocked. Please copy over the files from a PC installation of Az
 - Amiibo (both actual and .bin amiibo images placed in `amiibo`)
 - Camera support via static images placed in `camera`
 - Loading ROMs via USB Mass Storage (Switch 1 only)
-- In-built auto-updater
 - Save management
 - Save states
 - Per-game options
@@ -150,12 +149,8 @@ boot so it's okay to be swapped around constantly.
 Updating should be done via [hpak](https://github.com/ouncebrew/hpak). This makes sure that all modules
 and the nro are up to date and compatible with each other.
 
-Dekopon can update itself. This is found under **Settings > General**.
+Release notes are found under **Settings > General**.
 
-- **Check for Updates** asks GitHub what the newest release is and offers to install it, or
-  says if you are on the latest version.
-- **Update Channel** picks between *Stable* and *Prerelease*. Stable releases are less likely to
-  have bugs, but may be behind in features.
 - **Release Notes** shows the notes for the build you're on.
 - **Show What's New** controls whether you get a pop-up on boot after a new update explaining what
   has changed.
@@ -165,12 +160,12 @@ Obviously, this needs a working internet connection.
 # LSFG
 
 2/3/4x frame generation is supported via LSFG. You must supply your own Lossless.dll downloaded from
-[Steam](https://store.steampowered.com/app/993090/Lossless_Scaling/) to use this feature. Lossless.dll
+[Steam](https://store.steampowered.com/app/993090/Lossless_Scaling/) to use this feature. Please use version
+3.2.2 or earlier of the DLL (the lsfg-vk support beta should provide the correct one). Lossless.dll
 should be placed in `sdmc:/switch/dekopon/lsfg/Lossless.dll`. The settings UI (Under Settings > Graphics >
 Frame Generation) will tell you if the file was detected. This has a very large GPU performance impact 
 (much more than increase render resolution), so expect to have to overclock the GPU to get good results
-out of it. I found that 2x is possible in handheld at 460MHz with 25% flow scale. Mess around with the 
-settings to see what best suits you and your perferances.
+out of it. Mess around with the settings to see what best suits you and your perferances.
 
 To enable frame generation, set the `Frame Generation` option to `On:`. This will look weird in the menu,
 as it will say `On: Off`, but that's because the menu is already 60fps, and thus doesn`t need framegen running.

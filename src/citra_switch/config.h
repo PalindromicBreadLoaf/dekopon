@@ -7,8 +7,6 @@
 #include <cstdint>
 #include <string>
 
-#include "citra_switch/updater.h"
-
 // Facade between the <switch.h> main() and the Azahar core.
 namespace SwitchFrontend {
 
@@ -110,12 +108,6 @@ inline constexpr int NumClockProfiles = 4;
 ClockProfile GetClockProfile();
 void SetClockProfile(ClockProfile profile);
 void ApplyClockProfile();
-
-// GitHub updater preferences.
-UpdateChannel GetUpdateChannel();
-void SetUpdateChannel(UpdateChannel channel);
-const std::string& GetDismissedUpdateTag();
-void DismissUpdateTag(const std::string& tag);
 
 // The build that last got as far as the launcher.
 const std::string& GetLastSeenVersion();

@@ -63,6 +63,8 @@ add_executable(citra_switch
     module_check.h
     overlay_menu.cpp
     overlay_menu.h
+    release_notes.cpp
+    release_notes.h
     save_manager.cpp
     save_manager.h
     settings_menu.cpp
@@ -77,16 +79,14 @@ add_executable(citra_switch
     shell/shell_file_picker.h
     shell/shell_library.cpp
     shell/shell_library.h
+    shell/shell_release_notes.cpp
+    shell/shell_release_notes.h
     shell/shell_settings.cpp
     shell/shell_settings.h
     shell/shell_snow.cpp
     shell/shell_snow.h
     shell/shell_tools.cpp
     shell/shell_tools.h
-    shell/shell_updater.cpp
-    shell/shell_updater.h
-    updater.cpp
-    updater.h
 )
 
 target_link_options(citra_switch PRIVATE -Wl,--wrap=abort)
@@ -120,7 +120,7 @@ target_include_directories(citra_switch PRIVATE ${SWITCH_CURL_INCLUDE_DIR})
 target_compile_definitions(citra_switch PRIVATE CURL_STATICLIB DEKOPON_VERSION="${DEKOPON_VERSION}")
 
 target_link_libraries(citra_switch PRIVATE
-    ${SWITCH_PNG} ${SWITCH_ZLIB} ${SWITCH_CURL} ${SWITCH_ZLIB} json-headers cryptopp)
+    ${SWITCH_PNG} ${SWITCH_ZLIB} ${SWITCH_CURL} ${SWITCH_ZLIB} json-headers)
 
 find_path(SWITCH_JPEG_INCLUDE_DIR jpeglib.h REQUIRED)
 find_library(SWITCH_JPEG jpeg REQUIRED)

@@ -4,15 +4,14 @@
 
 #pragma once
 
-namespace SwitchFrontend::Shell::Updater {
+namespace SwitchFrontend::Shell::ReleaseNotes {
 
 void RunStartupChecks();
 
-void CheckForUpdates();
-void ShowReleaseNotes();
+void Show();
 
 void Pump();
 
 void Stop();
 
-} // namespace SwitchFrontend::Shell::Updater
+} // namespace SwitchFrontend::Shell::ReleaseNotes

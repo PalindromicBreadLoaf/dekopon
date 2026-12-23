@@ -18,7 +18,7 @@
 #include "citra_switch/shell/shell_common.h"
 #include "citra_switch/shell/shell_file_picker.h"
 #include "citra_switch/shell/shell_settings.h"
-#include "citra_switch/shell/shell_updater.h"
+#include "citra_switch/shell/shell_release_notes.h"
 
 namespace SwitchFrontend::Shell {
 
@@ -292,11 +292,8 @@ void OpenSettingsModal(SettingsModal modal) {
                                               " freed");
                 });
         break;
-    case SettingsModal::CheckForUpdates:
-        Updater::CheckForUpdates();
-        break;
     case SettingsModal::ReleaseNotes:
-        Updater::ShowReleaseNotes();
+        ReleaseNotes::Show();
         break;
     case SettingsModal::Username:
         PromptInto("Username", "Name shown to other consoles", GetProfileUsername(), 10,

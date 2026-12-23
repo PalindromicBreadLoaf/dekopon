@@ -18,9 +18,9 @@
 #include "citra_switch/layout_editor.h"
 #include "citra_switch/menu_data.h"
 #include "citra_switch/overlay_menu.h"
+#include "citra_switch/release_notes.h"
 #include "citra_switch/settings_menu.h"
 #include "citra_switch/settings_registry.h"
-#include "citra_switch/updater.h"
 #include "common/horizon_clocks.h"
 #include "common/settings.h"
 #include "common/vulkan_module.h"
@@ -87,7 +87,6 @@ constexpr std::array<const char*, 8> kOverlayPositionNames{
 constexpr std::array<const char*, NumClockProfiles> kClockProfileNames{
     "Stock (RAM 1331 MHz)", "RAM 1600 MHz", "RAM 1600 MHz + GPU 460 MHz", "Don't change"};
 #endif
-constexpr std::array<const char*, 2> kUpdateChannelNames{"Stable", "Prerelease"};
 
 constexpr std::array kGraphicsApis{
 #ifdef ENABLE_SOFTWARE_RENDERER
@@ -924,21 +923,10 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
     t << LocalBool("menu_snow", {"Falling Snow"}, IsMenuSnowEnabled, SetMenuSnowEnabled,
                    true);
 
-    t.Group("Updates");
-    if constexpr (kSelfUpdateSupported) {
-        t << LocalChoice(
-            "update_channel", {"Update Channel"},
-            [] { return static_cast<int>(GetUpdateChannel()); },
-            [](int value) { SetUpdateChannel(static_cast<UpdateChannel>(value)); }, 0,
-            kUpdateChannelNames);
-    }
+    t.Group("Release Notes");
     t << LocalBool("show_whats_new",
                    {"Show What's New", "Shows the release notes card after an update."},
                    IsWhatsNewCardEnabled, SetWhatsNewCardEnabled, true);
-    if constexpr (kSelfUpdateSupported) {
-        t << Modal({"Check for Updates"}, SettingsModal::CheckForUpdates,
-                   [] { return std::string{CurrentVersion()}; });
-    }
     t << Modal({"Release Notes"}, SettingsModal::ReleaseNotes,
                [] { return std::string{CurrentVersion()}; });
 

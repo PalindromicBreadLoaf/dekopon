@@ -78,8 +78,6 @@ SwitchFrontend::CameraTarget s_camera_target = SwitchFrontend::CameraTarget::All
 int s_menu_rotation = 0;
 bool s_menu_input_rotated = false;
 int s_menu_depth = 4;
-SwitchFrontend::UpdateChannel s_update_channel = SwitchFrontend::UpdateChannel::Stable;
-std::string s_dismissed_update_tag;
 std::string s_last_seen_version;
 bool s_whats_new_card = true;
 bool s_cover_downloads = true;
@@ -242,8 +240,6 @@ private:
                              SwitchFrontend::NumCameraTargets - 1));
         ApplyCameraSettings();
 
-        s_dismissed_update_tag =
-            Common::StripSpaces(config->Get("Switch", "dismissed_update", ""));
         s_last_seen_version =
             Common::StripSpaces(config->Get("Switch", "last_seen_version", ""));
         s_library_banner_shown = config->GetBoolean("Switch", "library_banner_shown", true);
@@ -304,8 +300,6 @@ private:
             out += "inserted_cartridge = " + s_inserted_cartridge + '\n';
             out += "# Last address used for Artic Base or the Artic Setup Tool.\n";
             out += "last_artic_base_addr = " + s_artic_base_address + '\n';
-            out += "# Release tag declined at the startup prompt. Manual checks ignore it.\n";
-            out += "dismissed_update = " + s_dismissed_update_tag + '\n';
             out += "# Build that last reached the launcher.\n";
             out += "last_seen_version = " + s_last_seen_version + '\n';
             out += "# Show the 3D banner in the library's side panel instead of title details.\n";
@@ -580,23 +574,6 @@ void ApplyClockProfile() {
         break;
     }
 #endif
-}
-
-UpdateChannel GetUpdateChannel() {
-    return s_update_channel;
-}
-
-void SetUpdateChannel(UpdateChannel channel) {
-    s_update_channel = channel;
-}
-
-const std::string& GetDismissedUpdateTag() {
-    return s_dismissed_update_tag;
-}
-
-void DismissUpdateTag(const std::string& tag) {
-    s_dismissed_update_tag = tag;
-    SaveConfig();
 }
 
 const std::string& GetLastSeenVersion() {

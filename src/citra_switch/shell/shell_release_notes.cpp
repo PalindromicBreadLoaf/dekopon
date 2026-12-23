@@ -15,21 +15,15 @@
 
 #include "citra_switch/config.h"
 #include "citra_switch/menu_data.h"
+#include "citra_switch/release_notes.h"
 #include "citra_switch/shell/shell_common.h"
-#include "citra_switch/shell/shell_updater.h"
-#include "citra_switch/updater.h"
+#include "citra_switch/shell/shell_release_notes.h"
 
-namespace SwitchFrontend::Shell::Updater {
+namespace SwitchFrontend::Shell::ReleaseNotes {
 
 namespace {
 
 constexpr std::string_view kKofiUrl = "ko-fi.com/palindromicbreadloaf";
-
-enum class CheckKind {
-    Silent,
-    Manual,
-    Notes,
-};
 
 struct InfoSection {
     std::string heading;
@@ -42,19 +36,12 @@ std::thread s_thread;
 std::atomic<bool> s_done{false};
 std::atomic<bool> s_cancel{false};
 
-bool s_checking = false;
-CheckKind s_check_kind = CheckKind::Silent;
-UpdateCheckResult s_check_result;
-
-bool s_downloading = false;
-std::atomic<std::uint64_t> s_downloaded{0};
-std::atomic<std::uint64_t> s_total{0};
-UpdateRelease s_release;
-UpdateInstallResult s_install_result;
+bool s_fetching = false;
+bool s_fetch_requested = false;
+ReleaseNotesResult s_fetch_result;
 
 brls::Dialog* s_wait_dialog = nullptr;
 brls::Label* s_wait_label = nullptr;
-std::string s_wait_shown;
 
 std::string s_update_from;
 class InfoView;
@@ -175,9 +162,7 @@ std::vector<InfoSection> WelcomeSections() {
          {"- Graphics chooses the renderer, the resolution, and other such options.",
           "- Reset All Settings offers the Default, Performance, and Ultra Performance presets. "
           "Performance is recommended for most titles and minimum breakage.",
-          kSelfUpdateSupported
-              ? "- General holds the update channel, Check for Updates, and the release notes."
-              : "- General holds the release notes."}},
+          "- General holds the release notes."}},
     };
 }
 
@@ -243,7 +228,7 @@ void OpenWhatsNew() {
     std::vector<InfoSection> sections;
     const CachedReleaseNotes cached = LoadCachedReleaseNotes();
     bool pending = false;
-    if (CompareReleaseVersions(cached.tag, CurrentVersion()) == 0 && !cached.notes.empty()) {
+    if (cached.version == CurrentVersion() && !cached.notes.empty()) {
         sections.push_back({NotesHeading(), NotesParagraphs(cached.notes)});
     } else {
         sections.push_back(
@@ -275,7 +260,6 @@ void OpenWait(const std::string& text) {
     s_wait_label->setText(text);
     s_wait_label->setHorizontalAlign(brls::HorizontalAlign::CENTER);
     s_wait_label->setMargins(32, 32, 32, 32);
-    s_wait_shown = text;
 
     auto* content = new brls::Box(brls::Axis::COLUMN);
     content->setFocusable(true);
@@ -304,141 +288,47 @@ void JoinThread() {
     }
 }
 
-void BeginCheck(CheckKind kind) {
-    if (s_checking || s_downloading) {
-        if (kind != CheckKind::Silent) {
-            brls::Application::notify("An update operation is already running");
-        }
+void BeginFetch(bool requested) {
+    if (requested && !s_wait_dialog) {
+        OpenWait("Fetching the release notes...");
+    }
+    s_fetch_requested |= requested;
+    if (s_fetching) {
         return;
     }
     JoinThread();
-    s_checking = true;
-    s_check_kind = kind;
+    s_fetching = true;
     s_done = false;
     s_cancel = false;
-    if (kind != CheckKind::Silent) {
-        OpenWait(kind == CheckKind::Notes ? "Fetching the release notes..."
-                                          : "Checking for updates...");
-    }
-    const UpdateChannel channel = GetUpdateChannel();
-    s_thread = std::thread([channel] {
-        s_check_result = CheckForUpdate(channel, &s_cancel);
+    s_thread = std::thread([] {
+        s_fetch_result = FetchReleaseNotes(&s_cancel);
         s_done = true;
     });
 }
 
-void ShowError(const std::string& error) {
-    ShowMessage("Update failed\n\n" +
-                (error.empty() ? std::string{"The update operation failed for an unknown reason."}
-                               : error) +
-                "\n\nThe installed NRO was not changed.");
-}
+void FinishFetch() {
+    const bool requested = std::exchange(s_fetch_requested, false);
+    s_fetching = false;
+    const ReleaseNotesResult& result = s_fetch_result;
 
-void QueueUpdatedRelaunch() {
-    const std::string& path = GetUpdaterExecutablePath();
-    if (path.empty() || !envHasNextLoad()) {
-        return;
-    }
-    envSetNextLoad(path.c_str(), path.c_str());
-}
-
-void ShowInstalled() {
-    auto* dialog = new brls::Dialog("Dekopon was updated to " + s_release.tag +
-                                    ".\n\nIt will now close and start the new version.");
-    dialog->setCancelable(false);
-    dialog->addButton("Restart", [] {
-        QueueUpdatedRelaunch();
-        brls::Application::quit();
-    });
-    dialog->open();
-}
-
-void StartDownload(const UpdateRelease& release) {
-    JoinThread();
-    s_release = release;
-    s_downloaded = 0;
-    s_total = release.size;
-    s_done = false;
-    s_downloading = true;
-    OpenWait("Downloading " + release.tag + "...");
-    s_thread = std::thread([release] {
-        s_install_result = InstallUpdate(release, GetUpdaterExecutablePath(),
-                                         [](std::uint64_t downloaded, std::uint64_t total) {
-                                             s_downloaded = downloaded;
-                                             if (total != 0) {
-                                                 s_total = total;
-                                             }
-                                         });
-        s_done = true;
-    });
-}
-
-void OfferUpdate(const UpdateRelease& release) {
-    const std::string kind = release.prerelease ? "prerelease" : "stable release";
-    Confirm("Update Dekopon to " + release.tag + "?\n\nInstalled: " +
-                std::string{CurrentVersion()} + "\nAvailable: " + release.tag + " (" + kind +
-                ")\n\nThe running dekopon.nro will be replaced after verification. The current "
-                "NRO is retained as a .backup file incase something goes wrong.",
-            "Update", [release] { StartDownload(release); },
-            [tag = release.tag] { DismissUpdateTag(tag); });
-}
-
-void FinishCheck() {
-    s_checking = false;
-    const CheckKind kind = s_check_kind;
-    const bool manual = kind == CheckKind::Manual;
-    const UpdateCheckResult& result = s_check_result;
-
-    if (!result.current_notes.empty()) {
-        CacheReleaseNotes(CurrentVersion(), result.current_notes);
+    if (!result.notes.empty()) {
+        CacheReleaseNotes(CurrentVersion(), result.notes);
         if (s_pending_notes_view) {
             s_pending_notes_view->SetSections(
-                {{NotesHeading(), NotesParagraphs(result.current_notes)}, SupportSection()});
+                {{NotesHeading(), NotesParagraphs(result.notes)}, SupportSection()});
             s_pending_notes_view = nullptr;
         }
     }
-
-    if (kind == CheckKind::Notes) {
-        if (!result.current_notes.empty()) {
-            OpenReleaseNotes(result.current_notes);
-        } else if (result.status == UpdateCheckStatus::Error) {
-            brls::Application::notify(result.error);
-        } else {
-            brls::Application::notify("GitHub lists no notes for Dekopon " +
-                                      std::string{CurrentVersion()});
-        }
+    if (!requested) {
         return;
     }
-    if (!kSelfUpdateSupported) {
-        return;
-    }
-    if (result.status == UpdateCheckStatus::Error) {
-        if (manual) {
-            ShowError(result.error);
-        }
-        return;
-    }
-    if (result.status == UpdateCheckStatus::UpToDate) {
-        if (manual) {
-            brls::Application::notify("Dekopon " + std::string{CurrentVersion()} +
-                                      " is up to date");
-        }
-        return;
-    }
-    if (!manual && result.release.tag == GetDismissedUpdateTag()) {
-        return;
-    }
-    OfferUpdate(result.release);
-}
-
-void FinishDownload() {
-    s_downloading = false;
-    if (s_install_result.success) {
-        CacheReleaseNotes(s_release.tag, s_release.notes);
-        DismissUpdateTag("");
-        ShowInstalled();
+    if (!result.notes.empty()) {
+        OpenReleaseNotes(result.notes);
+    } else if (!result.error.empty()) {
+        brls::Application::notify(result.error);
     } else {
-        ShowError(s_install_result.error);
+        brls::Application::notify("GitHub lists no notes for Dekopon " +
+                                  std::string{CurrentVersion()});
     }
 }
 
@@ -462,59 +352,38 @@ void RunStartupChecks() {
             OpenWhatsNew();
         }
     }
-    if (kSelfUpdateSupported || s_pending_notes_view) {
-        BeginCheck(CheckKind::Silent);
+    if (s_pending_notes_view) {
+        BeginFetch(false);
     }
 }
 
-void CheckForUpdates() {
-    BeginCheck(CheckKind::Manual);
-}
-
-void ShowReleaseNotes() {
+void Show() {
     const CachedReleaseNotes cached = LoadCachedReleaseNotes();
-    if (!cached.notes.empty() && CompareReleaseVersions(cached.tag, CurrentVersion()) == 0) {
+    if (cached.version == CurrentVersion() && !cached.notes.empty()) {
         OpenReleaseNotes(cached.notes);
         return;
     }
-    BeginCheck(CheckKind::Notes);
+    BeginFetch(true);
 }
 
 void Pump() {
-    if (s_downloading && !s_done && s_wait_label) {
-        const std::uint64_t total = s_total;
-        const std::uint64_t downloaded = s_downloaded;
-        std::string text = "Downloading " + s_release.tag + "...\n\n" + FormatSize(downloaded);
-        if (total != 0) {
-            text += " of " + FormatSize(total) + " (" + std::to_string(downloaded * 100 / total) +
-                    "%)";
-        }
-        if (text != s_wait_shown) {
-            s_wait_label->setText(text);
-            s_wait_shown = std::move(text);
-        }
-    }
     if (!s_done) {
         return;
     }
     s_done = false;
     JoinThread();
-    if (s_checking) {
-        CloseWait(FinishCheck);
-    } else if (s_downloading) {
-        CloseWait(FinishDownload);
-    }
+    CloseWait(FinishFetch);
 }
 
 void Stop() {
     s_cancel = true;
     JoinThread();
     s_done = false;
-    s_checking = false;
-    s_downloading = false;
+    s_fetching = false;
+    s_fetch_requested = false;
     s_wait_dialog = nullptr;
     s_wait_label = nullptr;
     s_pending_notes_view = nullptr;
 }
 
-} // namespace SwitchFrontend::Shell::Updater
+} // namespace SwitchFrontend::Shell::ReleaseNotes

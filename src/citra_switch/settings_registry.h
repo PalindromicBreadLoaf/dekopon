@@ -54,7 +54,6 @@ enum class SettingsModal {
     LogFilter,
     ResetDefaults,
     ClearShaderCache,
-    CheckForUpdates,
     ReleaseNotes,
     Username,
     Country,

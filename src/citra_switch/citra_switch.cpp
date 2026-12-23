@@ -13,7 +13,6 @@
 #include "citra_switch/amiibo_session.h"
 #include "citra_switch/bench.h"
 #include "citra_switch/applets/swkbd.h"
-#include "citra_switch/updater.h"
 #include "citra_switch/config.h"
 #include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
@@ -463,7 +462,6 @@ MotionState PollLauncherMotion() {
 } // namespace SwitchFrontend
 
 int main(int argc, char* argv[]) {
-    SwitchFrontend::SetUpdaterExecutablePath(argc > 0 && argv[0] != nullptr ? argv[0] : "");
     const bool have_socket = R_SUCCEEDED(socketInitializeDefault());
     if (have_socket) {
         nxlinkStdio();

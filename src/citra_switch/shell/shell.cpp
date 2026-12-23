@@ -24,7 +24,7 @@
 #include "citra_switch/shell/shell_settings.h"
 #include "citra_switch/shell/shell_snow.h"
 #include "citra_switch/shell/shell_tools.h"
-#include "citra_switch/shell/shell_updater.h"
+#include "citra_switch/shell/shell_release_notes.h"
 
 namespace SwitchFrontend {
 
@@ -203,7 +203,7 @@ std::optional<std::string> RunShell() {
 
     const auto subscription = brls::Application::getRunLoopEvent()->subscribe([] {
         Shell::PumpBackgroundTask();
-        Shell::Updater::Pump();
+        Shell::ReleaseNotes::Pump();
         Shell::Library::Pump();
         if (Bench::PendingExists()) {
             Shell::RequestLaunch({});
@@ -214,7 +214,7 @@ std::optional<std::string> RunShell() {
         brls::sync([notice = std::move(s_notice)] { Shell::ShowMessage(notice); });
         s_notice.clear();
     }
-    brls::sync(Shell::Updater::RunStartupChecks);
+    brls::sync(Shell::ReleaseNotes::RunStartupChecks);
 
     bool first_frame = true;
     while (true) {
@@ -238,7 +238,7 @@ std::optional<std::string> RunShell() {
 
     brls::Application::getRunLoopEvent()->unsubscribe(subscription);
     Shell::WaitForBackgroundTask();
-    Shell::Updater::Stop();
+    Shell::ReleaseNotes::Stop();
     Shell::Library::Stop();
     Shell::CommitSettingsIfDirty();
     brls::Threading::getSyncFunctions()->clear();
