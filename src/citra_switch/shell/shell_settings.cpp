@@ -443,8 +443,23 @@ private:
         if (!row.step) {
             return;
         }
+        const std::string before = row.value ? row.value() : std::string{};
         Edit(row, row.boolean && row.boolean() ? -1 : +1);
+        if (row.value && row.value() == before &&
+            brls::Application::getInputType() == brls::InputType::TOUCH) {
+            StepToFirst();
+        }
         UpdateFooter();
+    }
+
+    void StepToFirst() {
+        for (int i = 0; i < 1000; ++i) {
+            const std::string before = row.value();
+            row.step(-1);
+            if (row.value() == before) {
+                return;
+            }
+        }
     }
 
     void OpenOptionPicker() {

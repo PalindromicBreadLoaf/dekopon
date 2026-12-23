@@ -30,6 +30,7 @@ struct BackgroundTask {
 std::unique_ptr<BackgroundTask> s_task;
 
 constexpr brls::Time PageBuildDelayUsec = 200'000;
+constexpr brls::Time DoubleTapUsec = 500'000;
 
 class DeferredPage : public brls::Box {
 public:
@@ -99,6 +100,43 @@ Row::Row() : brls::Box(brls::Axis::ROW) {
     detail->setTextColor(ThemeColour("brls/list/listItem_value_color"));
     detail->setVisibility(brls::Visibility::GONE);
     addView(detail);
+
+    addGestureRecognizer(new brls::TapGestureRecognizer(
+        [this](brls::TapGestureStatus status, brls::Sound* sound) {
+            OnTap(status.state, sound);
+        }));
+}
+
+void Row::OnTap(brls::GestureState state, brls::Sound* sound) {
+    playClickAnimation(state != brls::GestureState::UNSURE);
+    if (state == brls::GestureState::UNSURE) {
+        return;
+    }
+    if (state != brls::GestureState::END) {
+        last_tap = 0;
+        return;
+    }
+
+    brls::Application::giveFocus(this);
+    const brls::Time now = brls::getCPUTimeUsec();
+    if (last_tap != 0 && now - last_tap <= DoubleTapUsec) {
+        last_tap = 0;
+        *sound = Click() ? brls::SOUND_CLICK : brls::SOUND_NONE;
+        return;
+    }
+    last_tap = now;
+    *sound = brls::SOUND_FOCUS_CHANGE;
+}
+
+bool Row::Click() {
+    for (const auto& action : getActions()) {
+        if (action->getType() == brls::ACTION_GAMEPAD && action->getButton() == brls::BUTTON_A &&
+            action->isAvailable()) {
+            const auto listener = action->getActionListener();
+            return listener(this);
+        }
+    }
+    return false;
 }
 
 void Row::setText(const std::string& text) {

@@ -26,8 +26,12 @@ public:
     void setDetailTextColor(NVGcolor color);
 
 private:
+    void OnTap(brls::GestureState state, brls::Sound* sound);
+    bool Click();
+
     brls::Label* title;
     brls::Label* detail;
+    brls::Time last_tap{};
 };
 
 brls::Box* CreatePageBox();
