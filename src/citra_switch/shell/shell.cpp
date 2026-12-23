@@ -22,6 +22,7 @@
 #include "citra_switch/shell/shell_common.h"
 #include "citra_switch/shell/shell_library.h"
 #include "citra_switch/shell/shell_settings.h"
+#include "citra_switch/shell/shell_snow.h"
 #include "citra_switch/shell/shell_tools.h"
 #include "citra_switch/shell/shell_updater.h"
 
@@ -153,7 +154,7 @@ void ResetInputBlocks() {
 }
 
 brls::View* CreateRoot() {
-    auto* frame = new brls::AppletFrame(Shell::CreateLibraryView(OpenMenu));
+    auto* frame = new Shell::SnowFrame(Shell::CreateLibraryView(OpenMenu));
     frame->setTitle("デコポン");
     frame->registerAction(
         "", brls::BUTTON_B, [](brls::View*) { return true; }, true);

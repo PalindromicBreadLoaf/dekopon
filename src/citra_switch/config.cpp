@@ -86,6 +86,7 @@ bool s_cover_downloads = true;
 bool s_animated_banners = true;
 bool s_banner_sound = true;
 bool s_library_banner_shown = true;
+bool s_menu_snow = true;
 SwitchFrontend::ClockProfile s_clock_profile = SwitchFrontend::ClockProfile::Unchanged;
 
 // Pushes the picked image onto the three camera slots the CAM service reads.
@@ -640,6 +641,14 @@ bool IsBannerSoundEnabled() {
 
 void SetBannerSoundEnabled(bool enabled) {
     s_banner_sound = enabled;
+}
+
+bool IsMenuSnowEnabled() {
+    return s_menu_snow;
+}
+
+void SetMenuSnowEnabled(bool enabled) {
+    s_menu_snow = enabled;
 }
 
 bool IsLibraryBannerShown() {

@@ -135,6 +135,10 @@ void SetAnimatedBannersEnabled(bool enabled);
 bool IsBannerSoundEnabled();
 void SetBannerSoundEnabled(bool enabled);
 
+// Whether snow falls.
+bool IsMenuSnowEnabled();
+void SetMenuSnowEnabled(bool enabled);
+
 // Whether the banner is showing in place of the title's details.
 bool IsLibraryBannerShown();
 void SetLibraryBannerShown(bool shown);

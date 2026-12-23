@@ -79,6 +79,8 @@ add_executable(citra_switch
     shell/shell_library.h
     shell/shell_settings.cpp
     shell/shell_settings.h
+    shell/shell_snow.cpp
+    shell/shell_snow.h
     shell/shell_tools.cpp
     shell/shell_tools.h
     shell/shell_updater.cpp

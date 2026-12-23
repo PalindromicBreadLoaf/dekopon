@@ -921,6 +921,8 @@ void BuildGeneral(std::vector<SettingEntry>& out) {
                    SetAnimatedBannersEnabled, true);
     t << LocalBool("banner_sound", {"Banner Sound"}, IsBannerSoundEnabled, SetBannerSoundEnabled,
                    true);
+    t << LocalBool("menu_snow", {"Falling Snow"}, IsMenuSnowEnabled, SetMenuSnowEnabled,
+                   true);
 
     t.Group("Updates");
     if constexpr (kSelfUpdateSupported) {

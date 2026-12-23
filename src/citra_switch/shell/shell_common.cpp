@@ -11,6 +11,7 @@
 #include <switch.h>
 
 #include "citra_switch/shell/shell_common.h"
+#include "citra_switch/shell/shell_snow.h"
 
 namespace SwitchFrontend::Shell {
 
@@ -175,7 +176,7 @@ brls::View* DeferPage(std::function<brls::View*()> create) {
 }
 
 brls::Activity* CreatePageActivity(const std::string& title, brls::View* content) {
-    auto* frame = new brls::AppletFrame(content);
+    auto* frame = new SnowFrame(content);
     frame->setTitle(title);
     return new brls::Activity(frame);
 }
