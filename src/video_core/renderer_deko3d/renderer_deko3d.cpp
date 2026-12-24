@@ -211,6 +211,7 @@ void RendererDeko3D::InitDeko3D(void* window_handle) {
                                                     *runtime);
 
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height);
+    render_window.OnOutputResized(fb_width, fb_height);
 
     initialized = true;
     LOG_INFO(Render, DEKO3D_NAME " device initialized ({}x{}, {} framebuffers, shaders={})", fb_width,
@@ -280,6 +281,7 @@ bool RendererDeko3D::UpdateDisplayMode() {
     fb_width = dims.width;
     fb_height = dims.height;
     render_window.UpdateCurrentFramebufferLayout(fb_width, fb_height);
+    render_window.OnOutputResized(fb_width, fb_height);
     high_refresh_wanted = !WantsHighRefresh();
     LOG_INFO(Render, DEKO3D_NAME ": display mode changed to {}x{}", fb_width, fb_height);
     return true;

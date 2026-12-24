@@ -259,6 +259,8 @@ public:
         return {framebuffer_layout.width, framebuffer_layout.height};
     }
 
+    virtual void OnOutputResized(u32 width, u32 height) {}
+
     std::unique_ptr<TextureMailbox> mailbox = nullptr;
     bool isSecondary() const {
         return is_secondary;

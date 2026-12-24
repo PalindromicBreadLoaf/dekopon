@@ -251,6 +251,11 @@ std::pair<u32, u32> EmuWindow_Switch::GetTargetFramebufferSize() const {
     return {static_cast<u32>(packed >> 32), static_cast<u32>(packed & 0xFFFFFFFF)};
 }
 
+void EmuWindow_Switch::OnOutputResized(u32 width, u32 height) {
+    RequestSize(width, height);
+    SwitchFrontend::RequestLayoutUpdate();
+}
+
 void EmuWindow_Switch::SwapBuffers() {
     if (!egl_enabled) {
         return; // the Vulkan renderer presents through its own swapchain.

@@ -42,6 +42,8 @@ public:
 
     std::pair<u32, u32> GetTargetFramebufferSize() const override;
 
+    void OnOutputResized(u32 width, u32 height) override;
+
 private:
 #ifdef ENABLE_OPENGL
     bool CreateEGLContext(void* native_window);

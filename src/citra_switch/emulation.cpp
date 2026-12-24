@@ -372,6 +372,8 @@ void EmuThread(std::string path) {
         boot_boost.emplace();
     }
 
+    s_layout_update_pending.store(true, std::memory_order_release);
+
     LOG_INFO(Frontend, "Emulation started (program id {:016X})", program_id);
     while (!s_stop) {
         if (s_layout_update_pending.exchange(false, std::memory_order_acq_rel)) {
