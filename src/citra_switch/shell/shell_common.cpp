@@ -178,6 +178,9 @@ brls::ScrollingFrame* WrapPage(brls::Box* box) {
 void AddHeader(brls::Box* box, const std::string& title) {
     auto* header = new brls::Header();
     header->setTitle(title);
+    auto* label = static_cast<brls::Label*>(header->getView("brls/header/title"));
+    label->setSingleLine(true);
+    label->setGrow(1);
     header->setMarginTop(box->getChildren().empty() ? 0 : 24);
     box->addView(header);
 }

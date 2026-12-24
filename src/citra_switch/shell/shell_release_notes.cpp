@@ -175,6 +175,8 @@ public:
     explicit InfoView(std::vector<InfoSection> sections) : brls::Box(brls::Axis::COLUMN) {
         setGrow(1);
         box = CreatePageBox();
+        box->setFocusable(true);
+        box->setHideHighlight(true);
         auto* scroll = WrapPage(box);
         scroll->setGrow(1);
         scroll->setScrollingBehavior(brls::ScrollingBehavior::NATURAL);
@@ -199,8 +201,10 @@ public:
         for (const InfoSection& section : sections) {
             const bool first_section = box->getChildren().empty();
             AddHeader(box, section.heading);
+            brls::View* header = box->getChildren().back();
+            header->setMarginBottom(12);
             if (!first_section) {
-                box->getChildren().back()->setMarginTop(44);
+                header->setMarginTop(44);
             }
             for (const std::string& paragraph : section.paragraphs) {
                 auto* label = new brls::Label();
