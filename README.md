@@ -12,11 +12,6 @@ The Azahar base currently in use is Azahar master as of 2026-12-02 (post-2127.1)
 
 Many many thanks to the Azahar team for creating such an amazing project in the first place!
 
-<p align="center">
-  <a href="https://ko-fi.com/palindromicbreadloaf">Support Dekopon development on Ko-fi</a>
-</p>
-
-
 # Project status
 
 Currently, the project boots and runs many games at full speed with increased render resolution. (see the (outdated) compatibility list for details: https://cryptpad.fr/sheet/#/2/sheet/view/PJKtoq0haezswSwH8qgEJkp7NWO57qNNL7cq04JsJAM/)\
@@ -64,12 +59,12 @@ Dekopon loads certain shared modules from the sd card to avoid having to include
 | File | Required? | Used for |
 |---|---|---|
 | `sdmc:/lib/uamrt.dnro` | Yes | Compiles specialised shaders for the deko3d renderer ([libuamrt](https://github.com/PalindromicBreadLoaf/libuamrt)) |
-| `sdmc:/lib/nvk.dnro` | No | The Vulkan renderer ([NXVK](https://github.com/PalindromicBreadLoaf/nxvk)). Without it only deko3d is available as a graphics renderer. |
+| `sdmc:/lib/nvk.dnro` | No | The Vulkan renderer ([NXVK](https://github.com/PalindromicBreadLoaf/nxvk)). Without it only deko3d is available as a graphics renderer (which you should be using anyways, this is just for working around any issues in deko3d). |
 
 Installing via [hpak](https://github.com/ouncebrew/hpak) pulls these in as dependencies. If installing manually please copy at least uamrt.dnro to the lib folder on your sd card.
 
 ### Switch 2
-All dynamically linked Switch 2 modules should already be placed in `sdmc:/kaihen/lib/` folder (notably drako3d.so.1, uam2rt.so.1, and ouncevk.so.1). If not, please update kaiHEN to get those files or download them via [hpak](https://github.com/ouncebrew/hpak).
+All dynamically linked Switch 2 modules should be placed in `sdmc:/kaihen/lib/` folder (notably drako3d.so.1, uam2rt.so.1, and ouncevk.so.1). If they are not already present, please download them via [hpak](https://github.com/ouncebrew/hpak).
 
 Your legally acquired ROMs go in `/switch/dekopon/roms/`
 (This can be changed in settings)
@@ -104,10 +99,6 @@ Currently, selecting a mod from a list is not supported. Be sure that the folder
   It's best to use no more than 1080p textures since you'll run out of RAM fast using 4K textures for basically zero visual gain.
   Also, note that you may run into a crash trying to use too many custom textures and higher resolutions than 1x. There are
   some safeguards in place to prevent crashes, but it may still happen.
-- Dumping): set `dump_textures = true` in the `[Utility]` config section. Textures
-  the game uses are written to `/switch/dekopon/dump/textures/<TITLE_ID>/`. This setting takes
-  effect on the next launch. (You should also really just do this on PC. Performance will be degraded
-  using this option.)
 
 # Save management
 
@@ -194,6 +185,7 @@ wish to do this.
 
 These steps are for Switch 1. See [Switch 2](#switch-2) below for the differences.
 
+## Switch 1
 ## Required packages
 The current build requires DevkitPro. Please install from here [DevkitPro Install](https://devkitpro.org/wiki/Getting_Started)
 ### DevkitPro Packages
@@ -218,7 +210,7 @@ The current build requires DevkitPro. Please install from here [DevkitPro Instal
 
 ## 1. Clone the repositories
 
-The dependencies are expected next to the dekopon checkout, in this layout:
+The dependencies are expected next to the dekopon checkout in this layout:
 
 ```
 dekopon/
@@ -236,7 +228,7 @@ git clone https://github.com/PalindromicBreadLoaf/libuamrt.git
 git clone -b switch-dlink https://github.com/PalindromicBreadLoaf/nxvk.git
 ```
 
-To keep them elsewhere, pass `DEKO3D_EX_ROOT`, `DLINK_ROOT`, `UAMRT_ROOT` or `NXVK_ROOT` to CMake.
+To keep them elsewhere, pass `DEKO3D_EX_ROOT`, `DLINK_ROOT`, `UAMRT_ROOT`, and/or `NXVK_ROOT` to CMake.
 
 ## 2. Build deko3d-ex and libnx-dlink
 ```shell
