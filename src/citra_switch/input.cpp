@@ -39,6 +39,9 @@ constexpr float kGyroPointerSpeed = 6.0f;
 constexpr int kGyroSensitivityMin = 10;
 constexpr int kGyroSensitivityMax = 500;
 
+constexpr int kMouseSensitivityMin = 10;
+constexpr int kMouseSensitivityMax = 500;
+
 // Sign of the gyro->pointer mapping.
 constexpr float kGyroSignX = -1.0f;
 constexpr float kGyroSignY = -1.0f;
@@ -64,6 +67,9 @@ std::atomic<int> s_gyro_sensitivity_x{100};
 std::atomic<int> s_gyro_sensitivity_y{100};
 std::atomic<GyroOrientation> s_gyro_orientation{GyroOrientation::Horizontal};
 std::atomic<bool> s_pointer_mode{false};
+std::atomic<bool> s_mouse_touch_enabled{true};
+std::atomic<int> s_mouse_sensitivity{100};
+std::atomic<bool> s_mouse_cursor_visible{false};
 std::atomic<float> s_pointer_fx{0.5f};
 std::atomic<float> s_pointer_fy{0.5f};
 
@@ -265,6 +271,37 @@ void AdvancePointer(const InputState& state, float dt, float stick_x, float stic
     s_pointer_fx.store(std::clamp(s_pointer_fx.load(std::memory_order_relaxed) + dfx, 0.0f, 1.0f),
                        std::memory_order_relaxed);
     s_pointer_fy.store(std::clamp(s_pointer_fy.load(std::memory_order_relaxed) + dfy, 0.0f, 1.0f),
+                       std::memory_order_relaxed);
+}
+
+void AdvanceMousePointer(const MouseState& mouse, const Layout::FramebufferLayout& layout) {
+    const auto& bottom = layout.bottom_screen;
+    if (bottom.GetWidth() == 0 || bottom.GetHeight() == 0) {
+        return;
+    }
+
+    const float scale = static_cast<float>(layout.width) / MouseAreaWidth *
+                        s_mouse_sensitivity.load(std::memory_order_relaxed) / 100.0f;
+    float dx = mouse.delta_x * scale;
+    float dy = mouse.delta_y * scale;
+    switch (layout.GetOrientation()) {
+    case Layout::DisplayOrientation::Portrait:
+        std::tie(dx, dy) = std::tuple{dy, -dx};
+        break;
+    case Layout::DisplayOrientation::PortraitFlipped:
+        std::tie(dx, dy) = std::tuple{-dy, dx};
+        break;
+    default:
+        break;
+    }
+
+    s_pointer_fx.store(std::clamp(s_pointer_fx.load(std::memory_order_relaxed) +
+                                      dx / static_cast<float>(bottom.GetWidth()),
+                                  0.0f, 1.0f),
+                       std::memory_order_relaxed);
+    s_pointer_fy.store(std::clamp(s_pointer_fy.load(std::memory_order_relaxed) +
+                                      dy / static_cast<float>(bottom.GetHeight()),
+                                  0.0f, 1.0f),
                        std::memory_order_relaxed);
 }
 
@@ -479,7 +516,8 @@ void UpdateInput(const InputState& state) {
     const std::uint64_t tap_mask =
         ButtonMask(s_mapping[static_cast<int>(MappableControl::TouchTap)].load(
             std::memory_order_relaxed));
-    const bool tap = pointer_mode && (state.buttons & tap_mask) != 0;
+    const bool tap =
+        (pointer_mode && (state.buttons & tap_mask) != 0) || state.mouse.pressed;
     const std::uint64_t buttons = pointer_mode ? state.buttons & ~tap_mask : state.buttons;
     s_buttons.store(buttons, std::memory_order_relaxed);
 
@@ -523,9 +561,15 @@ void UpdateInput(const InputState& state) {
                        right_pointer ? right_y : left_y);
     }
 
+    s_mouse_cursor_visible.store(state.mouse.cursor_visible, std::memory_order_relaxed);
+
     if (!window) {
         s_touch_active = false;
         return;
+    }
+
+    if (state.mouse.engaged) {
+        AdvanceMousePointer(state.mouse, window->GetFramebufferLayout());
     }
 
     // A physical touch always wins in a conflict.
@@ -624,6 +668,23 @@ void SetGyroSensitivity(int x_percent, int y_percent) {
                                std::memory_order_relaxed);
 }
 
+bool IsMouseTouchEnabled() {
+    return s_mouse_touch_enabled.load(std::memory_order_relaxed);
+}
+
+void SetMouseTouchEnabled(bool enabled) {
+    s_mouse_touch_enabled.store(enabled, std::memory_order_relaxed);
+}
+
+int GetMouseSensitivity() {
+    return s_mouse_sensitivity.load(std::memory_order_relaxed);
+}
+
+void SetMouseSensitivity(int percent) {
+    s_mouse_sensitivity.store(std::clamp(percent, kMouseSensitivityMin, kMouseSensitivityMax),
+                              std::memory_order_relaxed);
+}
+
 GyroOrientation GetGyroOrientation() {
     return s_gyro_orientation.load(std::memory_order_relaxed);
 }
@@ -650,12 +711,14 @@ void SetPointerMode(bool enabled) {
 
 void ResetPointer() {
     s_pointer_mode.store(false, std::memory_order_relaxed);
+    s_mouse_cursor_visible.store(false, std::memory_order_relaxed);
     s_pointer_fx.store(0.5f, std::memory_order_relaxed);
     s_pointer_fy.store(0.5f, std::memory_order_relaxed);
 }
 
 PointerCursor GetPointerCursor() {
-    return {s_pointer_mode.load(std::memory_order_relaxed),
+    return {s_pointer_mode.load(std::memory_order_relaxed) ||
+                s_mouse_cursor_visible.load(std::memory_order_relaxed),
             s_pointer_fx.load(std::memory_order_relaxed),
             s_pointer_fy.load(std::memory_order_relaxed)};
 }

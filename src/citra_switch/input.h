@@ -84,6 +84,16 @@ struct MotionState {
 /// Reads the current controller's sensor only while the launcher runs.
 MotionState PollLauncherMotion();
 
+inline constexpr float MouseAreaWidth = 1920.0f;
+
+struct MouseState {
+    bool engaged{};
+    bool cursor_visible{};
+    bool pressed{};
+    std::int32_t delta_x{};
+    std::int32_t delta_y{};
+};
+
 struct InputState {
     std::uint64_t buttons{};
     std::int32_t left_x{};
@@ -94,6 +104,7 @@ struct InputState {
     std::uint32_t touch_x{};
     std::uint32_t touch_y{};
     MotionState motion{};
+    MouseState mouse{};
 };
 
 // What drives the on-screen touch pointer while pointer mode is on. The values are written to
@@ -179,6 +190,12 @@ const char* GyroSourceName(GyroSource source);
 int GetGyroSensitivityX();
 int GetGyroSensitivityY();
 void SetGyroSensitivity(int x_percent, int y_percent);
+
+bool IsMouseTouchEnabled();
+void SetMouseTouchEnabled(bool enabled);
+
+int GetMouseSensitivity();
+void SetMouseSensitivity(int percent);
 
 GyroOrientation GetGyroOrientation();
 void SetGyroOrientation(GyroOrientation orientation);

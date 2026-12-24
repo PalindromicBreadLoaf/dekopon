@@ -97,7 +97,11 @@ target_sources(citra_switch PRIVATE horizon_libc_compat.cpp)
 target_link_libraries(citra_switch PRIVATE citra_core citra_common inih oaknut borealis deko3d)
 
 if (OUNCE)
-    target_sources(citra_switch PRIVATE ounce_libc_compat.cpp usb_storage_stub.cpp)
+    target_sources(citra_switch PRIVATE
+        joycon_mouse.cpp
+        joycon_mouse.h
+        ounce_libc_compat.cpp
+        usb_storage_stub.cpp)
 else()
     target_sources(citra_switch PRIVATE
         horizon_exception.cpp

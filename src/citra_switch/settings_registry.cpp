@@ -1179,6 +1179,16 @@ void BuildControls(std::vector<SettingEntry>& out) {
         [](int value) { SetPointerSource(static_cast<PointerSource>(value)); }, 0,
         NumPointerSources,
         [](int value) { return PointerSourceName(static_cast<PointerSource>(value)); });
+#ifdef __SWITCH2__
+    t << LocalBool("mouse_touch",
+                   {"Joy-Con 2 Mouse Mode",
+                    "Use a Joy-Con 2 controller as a virtual stylus.",
+                    EntryFlag::None, QuickSection::Input},
+                   IsMouseTouchEnabled, SetMouseTouchEnabled, true);
+    t << LocalNumber("mouse_sensitivity",
+                     {"Mouse Sensitivity", "", EntryFlag::None, QuickSection::Input},
+                     GetMouseSensitivity, SetMouseSensitivity, 100, 10, 500, 10, "%");
+#endif
 
     t.Group("Motion");
     t << LocalEnum(

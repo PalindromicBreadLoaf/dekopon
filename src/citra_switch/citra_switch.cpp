@@ -16,6 +16,9 @@
 #include "citra_switch/config.h"
 #include "citra_switch/horizon_sampler.h"
 #include "citra_switch/input.h"
+#ifdef __SWITCH2__
+#include "citra_switch/joycon_mouse.h"
+#endif
 #include "citra_switch/layout_editor.h"
 #include "citra_switch/module_check.h"
 #include "citra_switch/overlay_menu.h"
@@ -134,6 +137,16 @@ SwitchFrontend::MotionState PollMotion(PadState& pad) {
         return ReadSevenSixAxis();
     }
 
+#ifdef __SWITCH2__
+    using SwitchFrontend::JoyConMouse::Side;
+    const Side mouse_side = SwitchFrontend::JoyConMouse::EngagedSide();
+    const bool left_is_mouse = mouse_side == Side::Left;
+    const bool right_is_mouse = mouse_side == Side::Right;
+#else
+    constexpr bool left_is_mouse = false;
+    constexpr bool right_is_mouse = false;
+#endif
+
     const u64 style_set = padGetStyleSet(&pad);
     // Some compatible Joy-Cons leave the Handheld motion data empty so give them (and old
     // firmwares), a fallback path.
@@ -154,18 +167,20 @@ SwitchFrontend::MotionState PollMotion(PadState& pad) {
         read = hidGetSixAxisSensorStates(six_axis_handles[kFullKeySensor], &sensor, 1) > 0;
     } else if ((style_set & HidNpadStyleTag_NpadJoyDual) != 0) {
         const u64 attributes = padGetAttributes(&pad);
-        const bool left_connected = (attributes & HidNpadAttribute_IsLeftConnected) != 0;
-        const bool right_connected = (attributes & HidNpadAttribute_IsRightConnected) != 0;
+        const bool left_connected =
+            (attributes & HidNpadAttribute_IsLeftConnected) != 0 && !left_is_mouse;
+        const bool right_connected =
+            (attributes & HidNpadAttribute_IsRightConnected) != 0 && !right_is_mouse;
         if (source != SwitchFrontend::GyroSource::RightController && left_connected) {
             read = hidGetSixAxisSensorStates(six_axis_handles[kJoyDualLeftSensor], &sensor, 1) > 0;
         }
         if (!read && source != SwitchFrontend::GyroSource::LeftController && right_connected) {
             read = hidGetSixAxisSensorStates(six_axis_handles[kJoyDualRightSensor], &sensor, 1) > 0;
         }
-    } else if ((style_set & HidNpadStyleTag_NpadJoyLeft) != 0 &&
+    } else if ((style_set & HidNpadStyleTag_NpadJoyLeft) != 0 && !left_is_mouse &&
                source != SwitchFrontend::GyroSource::RightController) {
         read = hidGetSixAxisSensorStates(six_axis_handles[kJoyLeftSensor], &sensor, 1) > 0;
-    } else if ((style_set & HidNpadStyleTag_NpadJoyRight) != 0 &&
+    } else if ((style_set & HidNpadStyleTag_NpadJoyRight) != 0 && !right_is_mouse &&
                source != SwitchFrontend::GyroSource::LeftController) {
         read = hidGetSixAxisSensorStates(six_axis_handles[kJoyRightSensor], &sensor, 1) > 0;
     }
@@ -197,13 +212,20 @@ u64 PollInput(PadState& pad, SwitchFrontend::InputState& state) {
         .left_y = left.y,
         .right_x = right.x,
         .right_y = right.y,
-        .motion = PollMotion(pad),
     };
     for (const auto& [source, target] : button_map) {
         if ((held & source) != 0) {
             state.buttons |= SwitchFrontend::ButtonMask(target);
         }
     }
+
+#ifdef __SWITCH2__
+    const bool dual = (padGetStyleSet(&pad) & HidNpadStyleTag_NpadJoyDual) != 0;
+    SwitchFrontend::JoyConMouse::Update(
+        pad, six_axis_handles[dual ? kJoyDualLeftSensor : kJoyLeftSensor],
+        six_axis_handles[dual ? kJoyDualRightSensor : kJoyRightSensor], state);
+#endif
+    state.motion = PollMotion(pad);
 
     HidTouchScreenState touch{};
     if (hidGetTouchScreenStates(&touch, 1) != 0 && touch.count > 0) {
@@ -551,7 +573,13 @@ int main(int argc, char* argv[]) {
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         padInitializeDefault(&pad);
         StartSixAxis();
+#ifdef __SWITCH2__
+        SwitchFrontend::JoyConMouse::Start();
+#endif
         RunGame(pad, rom);
+#ifdef __SWITCH2__
+        SwitchFrontend::JoyConMouse::Stop();
+#endif
         SwitchFrontend::Bench::OnGameStopped();
         StopSixAxis();
     }
